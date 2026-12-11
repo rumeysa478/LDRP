@@ -3,7 +3,7 @@
 
 * **Student Name & Surname:** [Rumeysa Aydın]
 * **Student Number:** [0515240007]
-* **Live App Link:** [https://your-app-name.streamlit.app]
+* **Live App Link:** [(https://ldrprediction.streamlit.app/)]
 * **GitHub Repository:** https://github.com/rumeysa478/LDRP
 
 

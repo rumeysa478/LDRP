@@ -31,7 +31,7 @@ st.title("Late Delivery Risk Prediction in Supply Chains")
 def load_data():
 
     df = pd.read_csv(
-        "data/DataCoSupplyChainDataset.csv",
+        "data/DataCoSupplyChain_clean.csv",
         encoding="latin1",
         low_memory=False
     )

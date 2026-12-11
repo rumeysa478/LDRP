@@ -475,11 +475,11 @@ with tab6:
             )
 
         st.write(
-            f"Probability (No Delay): {probabilities.2%}"
+            f"Probability (No Delay): {probabilities[0]:.2%}"
         )
 
         st.write(
-            f"Probability (Late Delivery): {probabilities.2%}"
+            f"Probability (Late Delivery): {probabilities[1]:.2%}"
         )
 
         st.metric(

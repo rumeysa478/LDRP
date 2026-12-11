@@ -32,8 +32,11 @@ st.caption(
 
 
 # ===================================================
-# CONSTANTS
+# CONSTANTS & DATASET METADATA
 # ===================================================
+
+DATASET_NAME = "DataCo Smart Supply Chain for Big Data Analysis (Cleaned 20k Sample)"
+DATASET_SOURCE_URL = "https://www.kaggle.com/datasets/shashwatwork/dataco-smart-supply-chain-for-big-data-analysis"
 
 TARGET = "Late_delivery_risk"
 
@@ -67,18 +70,14 @@ SELECTED_FEATURES = CATEGORICAL_FEATURES + NUMERIC_FEATURES
 # ===================================================
 
 def repair_text(value):
-    """
-    Repairs common encoding problems such as:
-    MÃ©xico -> México
-    TurquÃ­a -> Turquía
-    """
+    """Repairs common Mojibake / encoding issues such as MÃ©xico -> México."""
     if not isinstance(value, str):
         return value
 
     value = value.strip()
 
     try:
-        if any(symbol in value for symbol in ["Ã", "Â", "�"]):
+        if any(symbol in value for symbol in ["Ã", "Â", ""]):
             value = value.encode("latin1").decode("utf-8")
     except (UnicodeEncodeError, UnicodeDecodeError):
         pass
@@ -87,22 +86,13 @@ def repair_text(value):
 
 
 def normalize_country_key(value):
-    """
-    Converts country names to a simplified comparison key.
-    Example: México -> mexico
-    """
+    """Normalizes country names for lookup matching."""
     value = repair_text(value)
-
     if not isinstance(value, str):
         return value
 
     value = unicodedata.normalize("NFKD", value)
-    value = "".join(
-        character
-        for character in value
-        if not unicodedata.combining(character)
-    )
-
+    value = "".join(ch for ch in value if not unicodedata.combining(ch))
     return value.strip().lower()
 
 
@@ -188,11 +178,7 @@ COUNTRY_TRANSLATIONS = {
 def translate_country(value):
     repaired_value = repair_text(value)
     normalized_key = normalize_country_key(repaired_value)
-
-    return COUNTRY_TRANSLATIONS.get(
-        normalized_key,
-        repaired_value
-    )
+    return COUNTRY_TRANSLATIONS.get(normalized_key, repaired_value)
 
 
 # ===================================================
@@ -210,27 +196,16 @@ def load_data():
     data.columns = data.columns.str.strip()
 
     required_columns = [TARGET] + SELECTED_FEATURES
-
-    missing_columns = [
-        column
-        for column in required_columns
-        if column not in data.columns
-    ]
-
+    missing_columns = [col for col in required_columns if col not in data.columns]
     if missing_columns:
         raise ValueError(
-            "The following required columns are missing from the dataset: "
-            + ", ".join(missing_columns)
+            "Missing required columns in dataset: " + ", ".join(missing_columns)
         )
 
     data = data[required_columns].copy()
 
-    text_columns = data.select_dtypes(
-        include="object"
-    ).columns
-
-    for column in text_columns:
-        data[column] = data[column].apply(repair_text)
+    for col in data.select_dtypes(include="object").columns:
+        data[col] = data[col].apply(repair_text)
 
     market_names = {
         "LATAM": "Latin America",
@@ -239,7 +214,6 @@ def load_data():
         "Europe": "Europe",
         "Africa": "Africa"
     }
-
     data["Market"] = data["Market"].replace(market_names)
 
     data["Order Region"] = (
@@ -249,32 +223,19 @@ def load_data():
         .str.replace(r"\s+", " ", regex=True)
         .replace({
             "South of USA": "Southern United States",
-            "South of USA ": "Southern United States",
             "West of USA": "Western United States",
-            "West of USA ": "Western United States",
             "East of USA": "Eastern United States",
-            "US Center": "Central United States",
-            "US Center ": "Central United States"
+            "US Center": "Central United States"
         })
     )
 
-    data["Order Country"] = (
-        data["Order Country"]
-        .apply(translate_country)
-    )
+    data["Order Country"] = data["Order Country"].apply(translate_country)
 
-    numeric_columns = [TARGET] + NUMERIC_FEATURES
+    for col in [TARGET] + NUMERIC_FEATURES:
+        data[col] = pd.to_numeric(data[col], errors="coerce")
 
-    for column in numeric_columns:
-        data[column] = pd.to_numeric(
-            data[column],
-            errors="coerce"
-        )
-
-    data = data.dropna(subset=[TARGET])
-
+    data = data.dropna(subset=[TARGET]).copy()
     data[TARGET] = data[TARGET].astype(int)
-
     data = data.drop_duplicates().reset_index(drop=True)
 
     return data
@@ -282,28 +243,19 @@ def load_data():
 
 try:
     df = load_data()
-
 except FileNotFoundError:
-    st.error(
-        "Dataset file could not be found. Make sure that "
-        "'data/DataCoSupplyChain_clean.csv' exists."
-    )
+    st.error("Dataset file not found at 'data/DataCoSupplyChain_clean.csv'.")
     st.stop()
-
 except pd.errors.EmptyDataError:
-    st.error(
-        "The dataset file is empty. Recreate "
-        "'DataCoSupplyChain_clean.csv' before running the app."
-    )
+    st.error("Dataset file 'data/DataCoSupplyChain_clean.csv' is empty.")
     st.stop()
-
 except ValueError as error:
     st.error(str(error))
     st.stop()
 
 
 # ===================================================
-# TRAINING AND TEST DATA
+# TRAIN / TEST SPLIT & LEAKAGE-FREE PIPELINE
 # ===================================================
 
 X = df[SELECTED_FEATURES].copy()
@@ -317,65 +269,32 @@ X_train, X_test, y_train, y_test = train_test_split(
     stratify=y
 )
 
-
-# ===================================================
-# PREPROCESSING AND MODEL
-# ===================================================
-
 numeric_pipeline = Pipeline(
     steps=[
-        (
-            "imputer",
-            SimpleImputer(strategy="median")
-        )
+        ("imputer", SimpleImputer(strategy="median"))
     ]
 )
 
 categorical_pipeline = Pipeline(
     steps=[
-        (
-            "imputer",
-            SimpleImputer(strategy="most_frequent")
-        ),
-        (
-            "encoder",
-            OneHotEncoder(
-                handle_unknown="ignore",
-                sparse_output=True
-            )
-        )
+        ("imputer", SimpleImputer(strategy="most_frequent")),
+        ("encoder", OneHotEncoder(handle_unknown="ignore", sparse_output=True))
     ]
 )
 
 preprocessor = ColumnTransformer(
     transformers=[
-        (
-            "numeric",
-            numeric_pipeline,
-            NUMERIC_FEATURES
-        ),
-        (
-            "categorical",
-            categorical_pipeline,
-            CATEGORICAL_FEATURES
-        )
+        ("numeric", numeric_pipeline, NUMERIC_FEATURES),
+        ("categorical", categorical_pipeline, CATEGORICAL_FEATURES)
     ]
 )
 
 
 @st.cache_resource(show_spinner="Training the classification model...")
-def train_model(
-    training_features,
-    training_target,
-    test_features,
-    test_target
-):
+def train_model(training_features, training_target, test_features, test_target):
     classification_pipeline = Pipeline(
         steps=[
-            (
-                "preprocessor",
-                preprocessor
-            ),
+            ("preprocessor", preprocessor),
             (
                 "classifier",
                 RandomForestClassifier(
@@ -390,52 +309,29 @@ def train_model(
         ]
     )
 
-    classification_pipeline.fit(
-        training_features,
-        training_target
-    )
+    classification_pipeline.fit(training_features, training_target)
+    test_predictions = classification_pipeline.predict(test_features)
+    model_accuracy = accuracy_score(test_target, test_predictions)
+    model_error_rate = 1.0 - model_accuracy
 
-    test_predictions = classification_pipeline.predict(
-        test_features
-    )
-
-    model_accuracy = accuracy_score(
-        test_target,
-        test_predictions
-    )
-
-    model_error_rate = 1 - model_accuracy
-
-    return (
-        classification_pipeline,
-        test_predictions,
-        model_accuracy,
-        model_error_rate
-    )
+    return classification_pipeline, test_predictions, model_accuracy, model_error_rate
 
 
-model, y_pred, accuracy, error_rate = train_model(
-    X_train,
-    y_train,
-    X_test,
-    y_test
-)
+model, y_pred, accuracy, error_rate = train_model(X_train, y_train, X_test, y_test)
 
 
 # ===================================================
 # TABS
 # ===================================================
 
-tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(
-    [
-        "1. Data Overview",
-        "2. Visualization",
-        "3. Preprocessing",
-        "4. Feature Importance",
-        "5. Classification Model",
-        "6. Prediction"
-    ]
-)
+tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+    "1. Data Overview",
+    "2. Visualization",
+    "3. Preprocessing",
+    "4. Feature Importance",
+    "5. Classification Model",
+    "6. Prediction"
+])
 
 
 # ===================================================
@@ -443,131 +339,58 @@ tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(
 # ===================================================
 
 with tab1:
-    st.header("Dataset Overview")
+    st.header("Dataset Overview & Problem Context")
 
-    st.write(
+    st.markdown(
+        f"""
+        * **Dataset:** {DATASET_NAME}
+        * **Source:** [{DATASET_SOURCE_URL}]({DATASET_SOURCE_URL})
+        * **What each row represents:** A supply-chain order line item with shipping mode, scheduled delivery days, order financials, and customer/region attributes.
+        * **Why it matters today:** Late deliveries increase logistics costs, erode customer trust, and disrupt inventory planning in e-commerce and global supply chains. Logistics managers and operations teams can use early risk predictions to prioritize high-risk shipments or adjust shipping modes proactively.
+        * **Target variable:** `Late_delivery_risk` (`0` = No late-delivery risk, `1` = Late-delivery risk).
         """
-        This project predicts whether an order is at risk of late
-        delivery. Each row represents an order item from the supply-chain
-        dataset. The target variable is `Late_delivery_risk`, where
-        `0` represents no late-delivery risk and `1` represents
-        late-delivery risk.
-        """
     )
 
-    metric_col1, metric_col2, metric_col3 = st.columns(3)
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Rows", f"{df.shape[0]:,}")
+    m2.metric("Columns", f"{df.shape[1]}")
+    m3.metric("Predictive Variables", f"{len(SELECTED_FEATURES)}")
 
-    metric_col1.metric(
-        "Rows",
-        f"{df.shape,}"
-    )
+    st.subheader("Data Preview")
+    st.dataframe(df.head(10), use_container_width=True)
 
-    metric_col2.metric(
-        "Columns",
-        df.shape[1]
-    )
-
-    metric_col3.metric(
-        "Predictive Variables",
-        len(SELECTED_FEATURES)
-    )
-
-    st.subheader("Dataset Preview")
-    st.dataframe(
-        df.head(10),
-        use_container_width=True
-    )
-
-    overview_col1, overview_col2 = st.columns(2)
-
-    with overview_col1:
-        st.subheader("Target Variable")
-
-        target_description = pd.DataFrame(
-            {
-                "Target value": [0, 1],
-                "Meaning": [
-                    "No late-delivery risk",
-                    "Late-delivery risk"
-                ]
-            }
+    c1, c2 = st.columns(2)
+    with c1:
+        st.subheader("Target & Predictive Variables")
+        st.markdown(
+            f"""
+            * **Target:** `{TARGET}`
+            * **Categorical predictors ({len(CATEGORICAL_FEATURES)}):** `{", ".join(CATEGORICAL_FEATURES)}`
+            * **Numeric predictors ({len(NUMERIC_FEATURES)}):** `{", ".join(NUMERIC_FEATURES)}`
+            """
         )
-
-        st.dataframe(
-            target_description,
-            hide_index=True,
-            use_container_width=True
+    with c2:
+        st.subheader("Data Types")
+        dtypes_df = (
+            df.dtypes.astype(str)
+            .rename("Data Type")
+            .reset_index()
+            .rename(columns={"index": "Column"})
         )
+        st.dataframe(dtypes_df, hide_index=True, use_container_width=True)
 
-    with overview_col2:
-        st.subheader("Predictive Variables")
-
-        feature_description = pd.DataFrame(
-            {
-                "Feature type": [
-                    "Categorical",
-                    "Numeric"
-                ],
-                "Number of variables": [
-                    len(CATEGORICAL_FEATURES),
-                    len(NUMERIC_FEATURES)
-                ]
-            }
-        )
-
-        st.dataframe(
-            feature_description,
-            hide_index=True,
-            use_container_width=True
-        )
-
-    st.subheader("Data Types")
-
-    data_types = (
-        df.dtypes
-        .astype(str)
-        .rename("Data Type")
-        .reset_index()
-        .rename(columns={"index": "Variable"})
-    )
-
-    st.dataframe(
-        data_types,
-        hide_index=True,
-        use_container_width=True
-    )
-
-    st.subheader("Summary Statistics")
-
-    st.dataframe(
-        df[NUMERIC_FEATURES + [TARGET]]
-        .describe()
-        .transpose(),
-        use_container_width=True
-    )
+    st.subheader("Summary Statistics (Numeric Variables)")
+    st.dataframe(df[NUMERIC_FEATURES + [TARGET]].describe().T, use_container_width=True)
 
     st.subheader("Target Class Distribution")
-
-    target_counts = (
-        df[TARGET]
-        .value_counts()
-        .sort_index()
-    )
-
-    target_labels = {
-        0: "No Late-Delivery Risk",
-        1: "Late-Delivery Risk"
-    }
-
+    target_counts = df[TARGET].value_counts().sort_index()
     plot_target = df.copy()
+    plot_target["Delivery Risk"] = plot_target[TARGET].map({
+        0: "No Late-Delivery Risk (0)",
+        1: "Late-Delivery Risk (1)"
+    })
 
-    plot_target["Delivery Risk"] = (
-        plot_target[TARGET]
-        .map(target_labels)
-    )
-
-    fig, ax = plt.subplots(figsize=(8, 5))
-
+    fig, ax = plt.subplots(figsize=(7, 4))
     sns.countplot(
         data=plot_target,
         x="Delivery Risk",
@@ -576,27 +399,18 @@ with tab1:
         legend=False,
         ax=ax
     )
-
-    ax.set_title("Distribution of the Target Classes")
-    ax.set_xlabel("Target Class")
-    ax.set_ylabel("Number of Orders")
-
+    ax.set_title("Target Class Distribution")
+    ax.set_xlabel("Delivery Risk Class")
+    ax.set_ylabel("Order Count")
     st.pyplot(fig)
     plt.close(fig)
 
-    class_zero_percentage = (
-        target_counts.get(0, 0) / len(df)
-    )
-
-    class_one_percentage = (
-        target_counts.get(1, 0) / len(df)
-    )
-
+    p0 = target_counts.get(0, 0) / len(df)
+    p1 = target_counts.get(1, 0) / len(df)
     st.info(
-        f"No-risk orders represent {class_zero_percentage:.1%} of the "
-        f"dataset, while late-risk orders represent "
-        f"{class_one_percentage:.1%}. Stratified train-test splitting "
-        f"is used to preserve this distribution."
+        f"Class 0 (No Risk) accounts for {p0:.1%} ({target_counts.get(0, 0):,} rows) and "
+        f"Class 1 (Late Risk) accounts for {p1:.1%} ({target_counts.get(1, 0):,} rows). "
+        "Stratified train-test splitting preserves this ratio."
     )
 
 
@@ -608,70 +422,45 @@ with tab2:
     st.header("Data Visualization")
 
     visual_df = df.copy()
+    visual_df["Delivery Risk"] = visual_df[TARGET].map({
+        0: "No Late-Delivery Risk",
+        1: "Late-Delivery Risk"
+    })
 
-    visual_df["Delivery Risk"] = (
-        visual_df[TARGET]
-        .map({
-            0: "No Late-Delivery Risk",
-            1: "Late-Delivery Risk"
-        })
-    )
+    st.subheader("1. Scatter Plot")
+    scatter_sample = visual_df.sample(n=min(5000, len(visual_df)), random_state=42)
+    sc_col1, sc_col2 = st.columns([2, 1])
 
-    st.subheader("Scatter Plot")
-
-    scatter_sample = visual_df.sample(
-        n=min(5000, len(visual_df)),
-        random_state=42
-    )
-
-    scatter_col1, scatter_col2 = st.columns(
-        [2, 1]
-    )
-
-    with scatter_col1:
-        fig, ax = plt.subplots(figsize=(9, 5))
-
+    with sc_col1:
+        fig, ax = plt.subplots(figsize=(8, 4.5))
         sns.scatterplot(
             data=scatter_sample,
             x="Sales",
             y="Benefit per order",
             hue="Delivery Risk",
             alpha=0.45,
-            palette={
-                "No Late-Delivery Risk": "#2E8B57",
-                "Late-Delivery Risk": "#D9534F"
-            },
+            palette={"No Late-Delivery Risk": "#2E8B57", "Late-Delivery Risk": "#D9534F"},
             ax=ax
         )
-
-        ax.set_title(
-            "Sales and Benefit per Order by Delivery-Risk Class"
-        )
-
+        ax.set_title("Sales vs. Benefit per Order by Delivery Risk")
         ax.set_xlabel("Sales")
         ax.set_ylabel("Benefit per Order")
-
         st.pyplot(fig)
         plt.close(fig)
 
-    with scatter_col2:
+    with sc_col2:
         st.info(
-            "The scatter plot compares sales with benefit per order. "
-            "The two risk classes overlap across much of the plot, which "
-            "suggests that sales and profit alone may not completely "
-            "separate late-risk orders. Negative benefit values also "
-            "show that some orders produce a loss."
+            "Both classes overlap strongly across Sales and Benefit per order, with "
+            "negative benefit values indicating loss-making orders. Financial amounts "
+            "alone do not separate late-risk orders cleanly, so shipping and regional "
+            "features are essential for classification."
         )
 
-    st.subheader("Histogram")
+    st.subheader("2. Histogram")
+    h_col1, h_col2 = st.columns([2, 1])
 
-    histogram_col1, histogram_col2 = st.columns(
-        [2, 1]
-    )
-
-    with histogram_col1:
-        fig, ax = plt.subplots(figsize=(9, 5))
-
+    with h_col1:
+        fig, ax = plt.subplots(figsize=(8, 4.5))
         sns.histplot(
             data=visual_df,
             x="Sales",
@@ -680,861 +469,134 @@ with tab2:
             element="step",
             stat="density",
             common_norm=False,
-            palette={
-                "No Late-Delivery Risk": "#2E8B57",
-                "Late-Delivery Risk": "#D9534F"
-            },
+            palette={"No Late-Delivery Risk": "#2E8B57", "Late-Delivery Risk": "#D9534F"},
             ax=ax
         )
-
-        ax.set_title(
-            "Sales Distribution by Delivery-Risk Class"
-        )
-
+        ax.set_title("Sales Density Distribution by Delivery Risk")
         ax.set_xlabel("Sales")
         ax.set_ylabel("Density")
-
         st.pyplot(fig)
         plt.close(fig)
 
-    with histogram_col2:
+    with h_col2:
         st.info(
-            "The histogram shows the sales-value distribution for both "
-            "target classes. The distributions can be compared to see "
-            "whether late-risk orders are concentrated in particular "
-            "sales ranges. Strong overlap means sales should be combined "
-            "with logistical and categorical predictors."
+            "Sales is right-skewed with high-value tail orders across both risk groups. "
+            "Because the density curves largely overlap, order size by itself is a weak "
+            "discriminant and must be combined with logistical attributes."
         )
 
-    st.subheader("Box Plot")
+    st.subheader("3. Box Plot")
+    b_col1, b_col2 = st.columns([2, 1])
 
-    box_col1, box_col2 = st.columns(
-        [2, 1]
-    )
-
-    with box_col1:
-        fig, ax = plt.subplots(figsize=(9, 5))
-
+    with b_col1:
+        fig, ax = plt.subplots(figsize=(8, 4.5))
         sns.boxplot(
             data=visual_df,
             x="Delivery Risk",
             y="Days for shipment (scheduled)",
             hue="Delivery Risk",
-            palette={
-                "No Late-Delivery Risk": "#2E8B57",
-                "Late-Delivery Risk": "#D9534F"
-            },
+            palette={"No Late-Delivery Risk": "#2E8B57", "Late-Delivery Risk": "#D9534F"},
             legend=False,
             ax=ax
         )
-
-        ax.set_title(
-            "Scheduled Shipping Days Across Target Classes"
-        )
-
-        ax.set_xlabel("Target Class")
+        ax.set_title("Scheduled Shipping Days by Delivery Risk")
+        ax.set_xlabel("Delivery Risk")
         ax.set_ylabel("Scheduled Shipping Days")
-
         st.pyplot(fig)
         plt.close(fig)
 
-    with box_col2:
+    with b_col2:
         st.info(
-            "The box plot compares scheduled shipping duration between "
-            "the two target classes. Differences in medians and ranges "
-            "indicate whether delivery scheduling contributes to the "
-            "classification decision. This variable is known when the "
-            "shipping method is selected and can therefore be used as "
-            "a predictor."
+            "Scheduled shipping days reflect the promised transit window tied to the "
+            "chosen shipping mode. Comparing medians and spread across classes shows "
+            "how tight or extended schedules relate to delivery risk."
         )
 
 
 # ===================================================
-# TAB 3 - PREPROCESSING
+# TAB 3 - DATA PRE-PROCESSING
 # ===================================================
 
 with tab3:
-    st.header("Data Preprocessing")
+    st.header("Data Pre-processing & Leakage Prevention")
 
-    st.subheader("1. Missing-Value Detection")
-
-    missing_values = pd.DataFrame(
-        {
-            "Variable": df.columns,
-            "Missing Values": [
-                df[column].isna().sum()
-                for column in df.columns
-            ],
-            "Missing Percentage": [
-                df[column].isna().mean()
-                for column in df.columns
-            ]
-        }
-    )
-
-    missing_values = missing_values.sort_values(
-        by="Missing Values",
-        ascending=False
-    )
+    st.subheader("1. Missing Values & Imputation (Before vs. After)")
+    missing_before = pd.DataFrame({
+        "Column": df.columns,
+        "Missing Before": [int(df[c].isna().sum()) for c in df.columns],
+        "Missing %": [df[c].isna().mean() for c in df.columns]
+    }).sort_values(by="Missing Before", ascending=False)
 
     st.dataframe(
-        missing_values,
+        missing_before,
         hide_index=True,
         use_container_width=True,
-        column_config={
-            "Missing Percentage": st.column_config.NumberColumn(
-                format="%.2%%"
-            )
-        }
+        column_config={"Missing %": st.column_config.NumberColumn(format="%.2%%")}
     )
 
-    st.write(
-        """
-        Numeric missing values are handled with median imputation.
-        Categorical missing values are handled with the most frequent
-        category. These imputers are fitted only on the training data
-        inside the scikit-learn Pipeline, which prevents data leakage.
-        """
+    num_before_after = pd.DataFrame({
+        "Numeric Feature": NUMERIC_FEATURES,
+        "Train Missing Before": [int(X_train[c].isna().sum()) for c in NUMERIC_FEATURES],
+        "Train Median (Fill Value)": [round(float(X_train[c].median()), 4) for c in NUMERIC_FEATURES],
+        "Missing After Imputation": [0] * len(NUMERIC_FEATURES)
+    })
+    st.dataframe(num_before_after, hide_index=True, use_container_width=True)
+    st.caption(
+        "Median imputation is used for numeric variables to resist skew/outliers, and "
+        "most-frequent imputation is used for categorical variables—fitted strictly on X_train."
     )
 
-    st.subheader("Before and After Imputation")
+    st.subheader("2. Categorical Encoding (Before vs. After)")
+    enc_summary = pd.DataFrame({
+        "Categorical Feature": CATEGORICAL_FEATURES,
+        "Unique Categories (Before)": [int(X_train[c].nunique(dropna=True)) for c in CATEGORICAL_FEATURES],
+        "Encoding Method": ["OneHotEncoder(handle_unknown='ignore')"] * len(CATEGORICAL_FEATURES)
+    })
+    st.dataframe(enc_summary, hide_index=True, use_container_width=True)
 
-    imputation_example = pd.DataFrame(
-        {
-            "Variable": NUMERIC_FEATURES,
-            "Missing Before": [
-                X_train[column].isna().sum()
-                for column in NUMERIC_FEATURES
-            ],
-            "Training Median": [
-                X_train[column].median()
-                for column in NUMERIC_FEATURES
-            ],
-            "Missing After": [0] * len(NUMERIC_FEATURES)
-        }
+    fitted_prep_preview = preprocessor.fit(X_train, y_train)
+    transformed_col_count = len(fitted_prep_preview.get_feature_names_out())
+    st.caption(
+        f"Before encoding: {len(SELECTED_FEATURES)} raw features "
+        f"({len(CATEGORICAL_FEATURES)} categorical + {len(NUMERIC_FEATURES)} numeric). "
+        f"After preprocessing & one-hot encoding: {transformed_col_count} model features."
     )
 
-    st.dataframe(
-        imputation_example,
-        hide_index=True,
-        use_container_width=True
-    )
-
-    st.subheader("2. Categorical Encoding")
-
-    encoding_example = pd.DataFrame(
-        {
-            "Original variable": CATEGORICAL_FEATURES,
-            "Number of categories in training data": [
-                X_train[column].nunique(dropna=True)
-                for column in CATEGORICAL_FEATURES
-            ],
-            "Method": [
-                "One-hot encoding"
-                for _ in CATEGORICAL_FEATURES
-            ]
-        }
-    )
-
-    st.dataframe(
-        encoding_example,
-        hide_index=True,
-        use_container_width=True
-    )
-
-    st.write(
-        """
-        Categorical predictors are converted into binary indicator
-        variables with OneHotEncoder. The encoder uses
-        `handle_unknown='ignore'`, so an unseen category entered by a
-        user does not cause the prediction pipeline to fail. The encoder
-        is also fitted only on the training set.
-        """
-    )
-
-    st.subheader("3. Correlation Analysis")
-
-    correlation_columns = NUMERIC_FEATURES + [TARGET]
-
-    correlation_matrix = (
-        df[correlation_columns]
-        .corr()
-    )
-
-    fig, ax = plt.subplots(figsize=(11, 8))
-
-    sns.heatmap(
-        correlation_matrix,
-        annot=True,
-        fmt=".2f",
-        cmap="coolwarm",
-        center=0,
-        linewidths=0.5,
-        ax=ax
-    )
-
-    ax.set_title(
-        "Correlation Heatmap for Numeric Variables"
-    )
-
+    st.subheader("3. Correlation Heatmap & Scale Check")
+    corr_matrix = df[NUMERIC_FEATURES + [TARGET]].corr()
+    fig, ax = plt.subplots(figsize=(9, 6))
+    sns.heatmap(corr_matrix, annot=True, fmt=".2f", cmap="coolwarm", center=0, linewidths=0.5, ax=ax)
+    ax.set_title("Correlation Matrix (Numeric Features & Target)")
     st.pyplot(fig)
     plt.close(fig)
 
-    st.write(
-        """
-        The heatmap identifies relationships among numeric predictors
-        and helps detect potentially redundant variables. Correlation
-        analysis is exploratory and does not alter the model data.
-        """
-    )
-
-    st.subheader("Scale Check and Normalization Decision")
-
-    scale_summary = (
+    scale_df = (
         df[NUMERIC_FEATURES]
         .agg(["min", "max", "mean", "std"])
-        .transpose()
+        .T
         .reset_index()
-        .rename(columns={"index": "Variable"})
+        .rename(columns={"index": "Feature"})
     )
-
-    st.dataframe(
-        scale_summary,
-        hide_index=True,
-        use_container_width=True
-    )
+    st.dataframe(scale_df, hide_index=True, use_container_width=True)
 
     st.info(
-        "The numeric predictors have different ranges. However, the "
-        "selected Random Forest model makes tree-based splits and does "
-        "not require distance-based comparisons. Standardization is "
-        "therefore not applied. Imputation and categorical encoding are "
-        "still performed inside the leakage-free training pipeline."
+        "Scale Check Decision: Numeric features have different units and scales, but "
+        "Random Forest splits nodes using thresholds on individual features rather than "
+        "Euclidean distances. Therefore, feature scaling/normalization is not required "
+        "for Random Forest, while imputation and one-hot encoding run inside the Pipeline."
     )
 
 
 # ===================================================
-# TAB 4 - FEATURE IMPORTANCE
+# TAB 4 - FEATURE IMPORTANCE (FITTED ON TRAIN SET ONLY)
 # ===================================================
 
 with tab4:
-    st.header("Feature Importance and Selection")
+    st.header("Feature Importance (Training Set)")
 
-    fitted_preprocessor = (
-        model.named_steps["preprocessor"]
-    )
+    fitted_prep = model.named_steps["preprocessor"]
+    fitted_rf = model.named_steps["classifier"]
 
-    fitted_classifier = (
-        model.named_steps["classifier"]
-    )
-
-    transformed_feature_names = (
-        fitted_preprocessor.get_feature_names_out()
-    )
-
-    transformed_importance = pd.DataFrame(
-        {
-            "Transformed Feature": transformed_feature_names,
-            "Importance": fitted_classifier.feature_importances_
-        }
-    ).sort_values(
-        by="Importance",
-        ascending=False
-    )
-
-    original_feature_importance = {}
-
-    for feature in NUMERIC_FEATURES:
-        matched_importance = transformed_importance.loc[
-            transformed_importance["Transformed Feature"]
-            == f"numeric__{feature}",
-            "Importance"
-        ].sum()
-
-        original_feature_importance[feature] = matched_importance
-
-    encoder = (
-        fitted_preprocessor
-        .named_transformers_["categorical"]
-        .named_steps["encoder"]
-    )
-
-    encoded_names = encoder.get_feature_names_out(
-        CATEGORICAL_FEATURES
-    )
-
-    encoded_importances = fitted_classifier.feature_importances_[
-        len(NUMERIC_FEATURES):
-    ]
-
-    for feature in CATEGORICAL_FEATURES:
-        feature_mask = np.array(
-            [
-                encoded_name.startswith(f"{feature}_")
-                for encoded_name in encoded_names
-            ]
-        )
-
-        original_feature_importance[feature] = (
-            encoded_importances[feature_mask].sum()
-        )
-
-    importance_df = pd.DataFrame(
-        {
-            "Feature": list(
-                original_feature_importance.keys()
-            ),
-            "Importance": list(
-                original_feature_importance.values()
-            )
-        }
-    ).sort_values(
-        by="Importance",
-        ascending=False
-    ).reset_index(drop=True)
-
-    importance_df.index = importance_df.index + 1
-    importance_df.index.name = "Rank"
-
-    st.subheader("Sorted Feature-Importance Table")
-
-    st.dataframe(
-        importance_df,
-        use_container_width=True,
-        column_config={
-            "Importance": st.column_config.NumberColumn(
-                format="%.4f"
-            )
-        }
-    )
-
-    st.subheader("Feature-Importance Bar Chart")
-
-    fig, ax = plt.subplots(figsize=(10, 7))
-
-    sns.barplot(
-        data=importance_df,
-        x="Importance",
-        y="Feature",
-        hue="Feature",
-        palette="viridis",
-        legend=False,
-        ax=ax
-    )
-
-    ax.set_title(
-        "Random Forest Feature Importance"
-    )
-
-    ax.set_xlabel("Aggregated Importance")
-    ax.set_ylabel("Original Predictive Variable")
-
-    st.pyplot(fig)
-    plt.close(fig)
-
-    most_important_features = (
-        importance_df.head(3)["Feature"].tolist()
-    )
-
-    least_important_features = (
-        importance_df.tail(3)["Feature"].tolist()
-    )
-
-    st.write(
-        f"The three most important original predictors are "
-        f"**{', '.join(most_important_features)}**. The three least "
-        f"important predictors are **{', '.join(least_important_features)}**. "
-        f"Categorical importance is aggregated across all one-hot encoded "
-        f"levels of each original variable."
-    )
-
-    with st.expander(
-        "Show the 20 most important encoded features"
-    ):
-        st.dataframe(
-            transformed_importance.head(20),
-            hide_index=True,
-            use_container_width=True
-        )
-
-
-# ===================================================
-# TAB 5 - CLASSIFICATION MODEL
-# ===================================================
-
-with tab5:
-    st.header("Classification Model")
-
-    st.write(
-        """
-        The dataset is split into 80% training data and 20% test data
-        with a fixed random state. Stratification preserves the target
-        distribution. All learned preprocessing operations are fitted
-        only on the training portion through a Pipeline.
-        """
-    )
-
-    model_col1, model_col2, model_col3 = st.columns(3)
-
-    model_col1.metric(
-        "Training Records",
-        f"{len(X_train):,}"
-    )
-
-    model_col2.metric(
-        "Test Records",
-        f"{len(X_test):,}"
-    )
-
-    model_col3.metric(
-        "Algorithm",
-        "Random Forest"
-    )
-
-    score_col1, score_col2 = st.columns(2)
-
-    score_col1.metric(
-        "Test Accuracy",
-        f"{accuracy:.2%}"
-    )
-
-    score_col2.metric(
-        "Test Error Rate",
-        f"{error_rate:.2%}"
-    )
-
-    st.write(
-        """
-        Random Forest was selected because it can model nonlinear
-        relationships, works well with mixed numeric and encoded
-        categorical predictors, provides feature-importance values,
-        and does not require feature scaling.
-        """
-    )
-
-    st.subheader("Confusion Matrix")
-
-    matrix = confusion_matrix(
-        y_test,
-        y_pred,
-        labels=[0, 1]
-    )
-
-    fig, ax = plt.subplots(figsize=(6, 5))
-
-    sns.heatmap(
-        matrix,
-        annot=True,
-        fmt="d",
-        cmap="Blues",
-        xticklabels=[
-            "No Risk",
-            "Late Risk"
-        ],
-        yticklabels=[
-            "No Risk",
-            "Late Risk"
-        ],
-        ax=ax
-    )
-
-    ax.set_xlabel("Predicted Class")
-    ax.set_ylabel("Actual Class")
-    ax.set_title("Test-Set Confusion Matrix")
-
-    st.pyplot(fig)
-    plt.close(fig)
-
-    st.subheader("Classification Report")
-
-    report = classification_report(
-        y_test,
-        y_pred,
-        labels=[0, 1],
-        target_names=[
-            "No Late-Delivery Risk",
-            "Late-Delivery Risk"
-        ],
-        output_dict=True,
-        zero_division=0
-    )
-
-    report_df = (
-        pd.DataFrame(report)
-        .transpose()
-    )
-
-    st.dataframe(
-        report_df,
-        use_container_width=True
-    )
-
-
-# ===================================================
-# TAB 6 - PREDICTION
-# ===================================================
-
-with tab6:
-    st.header("Make a Prediction")
-
-    st.write(
-        """
-        Enter the known order and shipping information below. The same
-        preprocessing pipeline used during training will automatically
-        prepare the input before prediction.
-        """
-    )
-
-    with st.form("prediction_form"):
-        user_data = {}
-
-        form_col1, form_col2 = st.columns(2)
-
-        with form_col1:
-            user_data["Type"] = st.selectbox(
-                "Payment Type",
-                sorted(
-                    df["Type"]
-                    .dropna()
-                    .unique()
-                    .tolist()
-                )
-            )
-
-            user_data["Category Name"] = st.selectbox(
-                "Product Type",
-                sorted(
-                    df["Category Name"]
-                    .dropna()
-                    .unique()
-                    .tolist()
-                )
-            )
-
-            user_data["Customer Segment"] = st.selectbox(
-                "Customer Segment",
-                sorted(
-                    df["Customer Segment"]
-                    .dropna()
-                    .unique()
-                    .tolist()
-                )
-            )
-
-            selected_market = st.selectbox(
-                "Global Market",
-                sorted(
-                    df["Market"]
-                    .dropna()
-                    .unique()
-                    .tolist()
-                )
-            )
-
-            user_data["Market"] = selected_market
-
-            market_rows = df[
-                df["Market"] == selected_market
-            ]
-
-            available_regions = sorted(
-                market_rows["Order Region"]
-                .dropna()
-                .unique()
-                .tolist()
-            )
-
-            selected_region = st.selectbox(
-                "Region",
-                available_regions
-            )
-
-            user_data["Order Region"] = selected_region
-
-            region_rows = market_rows[
-                market_rows["Order Region"]
-                == selected_region
-            ]
-
-            available_countries = sorted(
-                region_rows["Order Country"]
-                .dropna()
-                .unique()
-                .tolist()
-            )
-
-            selected_country = st.selectbox(
-                "Country",
-                available_countries
-            )
-
-            user_data["Order Country"] = selected_country
-
-            shipping_mode = st.selectbox(
-                "Shipping Mode",
-                sorted(
-                    df["Shipping Mode"]
-                    .dropna()
-                    .unique()
-                    .tolist()
-                )
-            )
-
-            user_data["Shipping Mode"] = shipping_mode
-
-            shipping_day_options = sorted(
-                df.loc[
-                    df["Shipping Mode"] == shipping_mode,
-                    "Days for shipment (scheduled)"
-                ]
-                .dropna()
-                .astype(int)
-                .unique()
-                .tolist()
-            )
-
-            if not shipping_day_options:
-                shipping_day_options = [0]
-
-            if len(shipping_day_options) == 1:
-                selected_shipping_days = shipping_day_options[0]
-
-                st.number_input(
-                    "Scheduled Shipping Days",
-                    min_value=selected_shipping_days,
-                    max_value=selected_shipping_days,
-                    value=selected_shipping_days,
-                    disabled=True
-                )
-
-            else:
-                selected_shipping_days = st.select_slider(
-                    "Scheduled Shipping Days",
-                    options=shipping_day_options,
-                    value=shipping_day_options[0]
-                )
-
-            user_data[
-                "Days for shipment (scheduled)"
-            ] = selected_shipping_days
-
-        with form_col2:
-            user_data["Order Status"] = st.selectbox(
-                "Order Status",
-                sorted(
-                    df["Order Status"]
-                    .dropna()
-                    .unique()
-                    .tolist()
-                )
-            )
-
-            user_data["Benefit per order"] = st.number_input(
-                "Benefit per Order",
-                min_value=float(
-                    df["Benefit per order"].min()
-                ),
-                max_value=float(
-                    df["Benefit per order"].max()
-                ),
-                value=float(
-                    df["Benefit per order"].median()
-                ),
-                step=1.0,
-                format="%.2f"
-            )
-
-            user_data["Sales per customer"] = st.number_input(
-                "Sales per Customer",
-                min_value=float(
-                    df["Sales per customer"].min()
-                ),
-                max_value=float(
-                    df["Sales per customer"].max()
-                ),
-                value=float(
-                    df["Sales per customer"].median()
-                ),
-                step=1.0,
-                format="%.2f"
-            )
-
-            user_data["Order Item Discount"] = st.number_input(
-                "Order Item Discount",
-                min_value=float(
-                    df["Order Item Discount"].min()
-                ),
-                max_value=float(
-                    df["Order Item Discount"].max()
-                ),
-                value=float(
-                    df["Order Item Discount"].median()
-                ),
-                step=1.0,
-                format="%.2f"
-            )
-
-            discount_rate_min = float(
-                df["Order Item Discount Rate"].min()
-            )
-
-            discount_rate_max = float(
-                df["Order Item Discount Rate"].max()
-            )
-
-            discount_rate_default = float(
-                df["Order Item Discount Rate"].median()
-            )
-
-            user_data[
-                "Order Item Discount Rate"
-            ] = st.slider(
-                "Order Item Discount Rate",
-                min_value=discount_rate_min,
-                max_value=discount_rate_max,
-                value=discount_rate_default,
-                step=0.01,
-                format="%.2f"
-            )
-
-            quantity_values = sorted(
-                df["Order Item Quantity"]
-                .dropna()
-                .astype(int)
-                .unique()
-                .tolist()
-            )
-
-            user_data["Order Item Quantity"] = st.select_slider(
-                "Order Item Quantity",
-                options=quantity_values,
-                value=int(
-                    df["Order Item Quantity"].median()
-                )
-                if int(
-                    df["Order Item Quantity"].median()
-                ) in quantity_values
-                else quantity_values[0]
-            )
-
-            user_data["Product Price"] = st.number_input(
-                "Product Price",
-                min_value=float(
-                    df["Product Price"].min()
-                ),
-                max_value=float(
-                    df["Product Price"].max()
-                ),
-                value=float(
-                    df["Product Price"].median()
-                ),
-                step=1.0,
-                format="%.2f"
-            )
-
-            user_data["Sales"] = st.number_input(
-                "Total Sales",
-                min_value=float(
-                    df["Sales"].min()
-                ),
-                max_value=float(
-                    df["Sales"].max()
-                ),
-                value=float(
-                    df["Sales"].median()
-                ),
-                step=1.0,
-                format="%.2f"
-            )
-
-        submitted = st.form_submit_button(
-            "Predict Late-Delivery Risk",
-            type="primary",
-            use_container_width=True
-        )
-
-    if submitted:
-        input_df = pd.DataFrame(
-            [user_data],
-            columns=SELECTED_FEATURES
-        )
-
-        prediction = int(
-            model.predict(input_df)[0]
-        )
-
-        probability_values = (
-            model.predict_proba(input_df)[0]
-        )
-
-        model_classes = (
-            model.named_steps["classifier"].classes_
-        )
-
-        probability_by_class = dict(
-            zip(
-                model_classes,
-                probability_values
-            )
-        )
-
-        no_risk_probability = probability_by_class.get(
-            0,
-            0.0
-        )
-
-        late_risk_probability = probability_by_class.get(
-            1,
-            0.0
-        )
-
-        st.subheader("Prediction Result")
-
-        if prediction == 1:
-            st.error(
-                "⚠️ High Risk of Late Delivery"
-            )
-        else:
-            st.success(
-                "✅ Low Risk of Late Delivery"
-            )
-
-        result_col1, result_col2 = st.columns(2)
-
-        result_col1.metric(
-            "No-Delay Probability",
-            f"{no_risk_probability:.2%}"
-        )
-
-        result_col2.metric(
-            "Late-Delivery Probability",
-            f"{late_risk_probability:.2%}"
-        )
-
-        reliability_col1, reliability_col2 = st.columns(2)
-
-        reliability_col1.metric(
-            "Model Test Accuracy",
-            f"{accuracy:.2%}"
-        )
-
-        reliability_col2.metric(
-            "Model Test Error Rate",
-            f"{error_rate:.2%}"
-        )
-
-        with st.expander("Show Submitted Input"):
-            display_input = input_df.rename(
-                columns={
-                    "Category Name": "Product Type",
-                    "Market": "Global Market",
-                    "Order Region": "Region",
-                    "Order Country": "Country"
-                }
-            )
-
-            st.dataframe(
-                display_input,
-                hide_index=True,
-                use_container_width=True
-            )
+    all_transformed_names = fitted_prep.get_feature_names_out()
+    transformed_imp_df = pd.DataFrame({
+        "Transformed Feature": all_

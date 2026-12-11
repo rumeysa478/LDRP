@@ -1,9 +1,9 @@
 
 # Late Delivery Risk Prediction in Supply Chains (LDRP)
 
-* **Student Name & Surname:** [Rumeysa Aydın]
-* **Student Number:** [0515240007]
-* **Live App Link:** [(https://ldrprediction.streamlit.app/)]
+* **Student Name & Surname:** Rumeysa Aydın
+* **Student Number:** 0515240007
+* **Live App Link:** (https://ldrprediction.streamlit.app/)
 * **GitHub Repository:** https://github.com/rumeysa478/LDRP
 
 

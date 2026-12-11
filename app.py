@@ -599,4 +599,286 @@ with tab4:
 
     all_transformed_names = fitted_prep.get_feature_names_out()
     transformed_imp_df = pd.DataFrame({
-        "Transformed Feature": all_
+        "Transformed Feature": all_transformed_names,
+        "Importance": fitted_rf.feature_importances_
+    }).sort_values(by="Importance", ascending=False)
+
+    agg_importance = {}
+    for feat in NUMERIC_FEATURES:
+        agg_importance[feat] = float(
+            transformed_imp_df.loc[
+                transformed_imp_df["Transformed Feature"] == f"numeric__{feat}",
+                "Importance"
+            ].sum()
+        )
+
+    ohe = fitted_prep.named_transformers_["categorical"].named_steps["encoder"]
+    ohe_names = ohe.get_feature_names_out(CATEGORICAL_FEATURES)
+    ohe_importances = fitted_rf.feature_importances_[len(NUMERIC_FEATURES):]
+
+    for feat in CATEGORICAL_FEATURES:
+        mask = np.array([name.startswith(f"{feat}_") for name in ohe_names])
+        agg_importance[feat] = float(ohe_importances[mask].sum())
+
+    importance_df = (
+        pd.DataFrame({
+            "Feature": list(agg_importance.keys()),
+            "Aggregated Importance": list(agg_importance.values())
+        })
+        .sort_values(by="Aggregated Importance", ascending=False)
+        .reset_index(drop=True)
+    )
+    importance_df.index = importance_df.index + 1
+    importance_df.index.name = "Rank"
+
+    st.dataframe(
+        importance_df,
+        use_container_width=True,
+        column_config={"Aggregated Importance": st.column_config.NumberColumn(format="%.4f")}
+    )
+
+    fig, ax = plt.subplots(figsize=(8.5, 5.5))
+    sns.barplot(
+        data=importance_df,
+        x="Aggregated Importance",
+        y="Feature",
+        hue="Feature",
+        palette="viridis",
+        legend=False,
+        ax=ax
+    )
+    ax.set_title("Random Forest Feature Importance (Computed on X_train)")
+    ax.set_xlabel("Aggregated Importance")
+    ax.set_ylabel("Feature")
+    st.pyplot(fig)
+    plt.close(fig)
+
+    top3 = importance_df.head(3)["Feature"].tolist()
+    bot3 = importance_df.tail(3)["Feature"].tolist()
+    st.write(
+        f"Top 3 predictors: **{', '.join(top3)}**. "
+        f"Lowest 3 predictors: **{', '.join(bot3)}**. "
+        "Importances are aggregated across one-hot categories for categorical variables "
+        "and computed strictly on the training fold to prevent leakage."
+    )
+
+    with st.expander("Top 20 Encoded Features"):
+        st.dataframe(transformed_imp_df.head(20), hide_index=True, use_container_width=True)
+
+
+# ===================================================
+# TAB 5 - CLASSIFICATION MODEL
+# ===================================================
+
+with tab5:
+    st.header("Classification Model Evaluation")
+
+    main_col, side_col = st.columns([2, 1])
+
+    with main_col:
+        st.write(
+            "Model: **RandomForestClassifier** (`n_estimators=150`, `max_depth=18`, "
+            "`min_samples_leaf=2`, `class_weight='balanced'`, `random_state=42`) "
+            "with an 80/20 stratified split. Chosen over kNN because it handles mixed "
+            "categorical and numeric features naturally without distance scaling and "
+            "provides interpretable feature importances."
+        )
+
+        cm = confusion_matrix(y_test, y_pred, labels=[0, 1])
+        fig, ax = plt.subplots(figsize=(5.5, 4.2))
+        sns.heatmap(
+            cm,
+            annot=True,
+            fmt="d",
+            cmap="Blues",
+            xticklabels=["No Risk (0)", "Late Risk (1)"],
+            yticklabels=["No Risk (0)", "Late Risk (1)"],
+            ax=ax
+        )
+        ax.set_xlabel("Predicted")
+        ax.set_ylabel("Actual")
+        ax.set_title("Confusion Matrix (Test Set)")
+        st.pyplot(fig)
+        plt.close(fig)
+
+        report_dict = classification_report(
+            y_test,
+            y_pred,
+            labels=[0, 1],
+            target_names=["No Late-Delivery Risk", "Late-Delivery Risk"],
+            output_dict=True,
+            zero_division=0
+        )
+        st.dataframe(pd.DataFrame(report_dict).T, use_container_width=True)
+
+    with side_col:
+        st.subheader("Test-Set Performance")
+        st.metric("Accuracy", f"{accuracy:.2%}")
+        st.metric("Error Rate (1 - Accuracy)", f"{error_rate:.2%}")
+        st.metric("Train Rows", f"{len(X_train):,}")
+        st.metric("Test Rows", f"{len(X_test):,}")
+
+
+# ===================================================
+# TAB 6 - PREDICTION INTERFACE
+# ===================================================
+
+with tab6:
+    st.header("Make a Prediction")
+
+    pred_col, perf_col = st.columns([2.5, 1])
+
+    with perf_col:
+        st.subheader("Model Reliability")
+        st.metric("Test Accuracy", f"{accuracy:.2%}")
+        st.metric("Test Error Rate", f"{error_rate:.2%}")
+
+    with pred_col:
+        with st.form("prediction_form"):
+            user_input = {}
+            f1, f2 = st.columns(2)
+
+            with f1:
+                user_input["Type"] = st.selectbox(
+                    "Payment Type",
+                    sorted(df["Type"].dropna().unique().tolist())
+                )
+                user_input["Category Name"] = st.selectbox(
+                    "Category Name",
+                    sorted(df["Category Name"].dropna().unique().tolist())
+                )
+                user_input["Customer Segment"] = st.selectbox(
+                    "Customer Segment",
+                    sorted(df["Customer Segment"].dropna().unique().tolist())
+                )
+
+                selected_market = st.selectbox(
+                    "Market",
+                    sorted(df["Market"].dropna().unique().tolist())
+                )
+                user_input["Market"] = selected_market
+
+                market_df = df[df["Market"] == selected_market]
+                selected_region = st.selectbox(
+                    "Order Region",
+                    sorted(market_df["Order Region"].dropna().unique().tolist())
+                )
+                user_input["Order Region"] = selected_region
+
+                region_df = market_df[market_df["Order Region"] == selected_region]
+                selected_country = st.selectbox(
+                    "Order Country",
+                    sorted(region_df["Order Country"].dropna().unique().tolist())
+                )
+                user_input["Order Country"] = selected_country
+
+                shipping_mode = st.selectbox(
+                    "Shipping Mode",
+                    sorted(df["Shipping Mode"].dropna().unique().tolist())
+                )
+                user_input["Shipping Mode"] = shipping_mode
+
+                sched_days_opts = sorted(
+                    df.loc[df["Shipping Mode"] == shipping_mode, "Days for shipment (scheduled)"]
+                    .dropna().astype(int).unique().tolist()
+                )
+                if not sched_days_opts:
+                    sched_days_opts = [0]
+
+                if len(sched_days_opts) == 1:
+                    st.number_input(
+                        "Days for shipment (scheduled)",
+                        min_value=sched_days_opts[0],
+                        max_value=sched_days_opts[0],
+                        value=sched_days_opts[0],
+                        disabled=True
+                    )
+                    user_input["Days for shipment (scheduled)"] = sched_days_opts[0]
+                else:
+                    user_input["Days for shipment (scheduled)"] = st.select_slider(
+                        "Days for shipment (scheduled)",
+                        options=sched_days_opts,
+                        value=sched_days_opts[0]
+                    )
+
+            with f2:
+                user_input["Order Status"] = st.selectbox(
+                    "Order Status",
+                    sorted(df["Order Status"].dropna().unique().tolist())
+                )
+                user_input["Benefit per order"] = st.number_input(
+                    "Benefit per order",
+                    min_value=float(df["Benefit per order"].min()),
+                    max_value=float(df["Benefit per order"].max()),
+                    value=float(df["Benefit per order"].median()),
+                    step=1.0,
+                    format="%.2f"
+                )
+                user_input["Sales per customer"] = st.number_input(
+                    "Sales per customer",
+                    min_value=float(df["Sales per customer"].min()),
+                    max_value=float(df["Sales per customer"].max()),
+                    value=float(df["Sales per customer"].median()),
+                    step=1.0,
+                    format="%.2f"
+                )
+                user_input["Order Item Discount"] = st.number_input(
+                    "Order Item Discount",
+                    min_value=float(df["Order Item Discount"].min()),
+                    max_value=float(df["Order Item Discount"].max()),
+                    value=float(df["Order Item Discount"].median()),
+                    step=1.0,
+                    format="%.2f"
+                )
+                user_input["Order Item Discount Rate"] = st.slider(
+                    "Order Item Discount Rate",
+                    min_value=float(df["Order Item Discount Rate"].min()),
+                    max_value=float(df["Order Item Discount Rate"].max()),
+                    value=float(df["Order Item Discount Rate"].median()),
+                    step=0.01,
+                    format="%.2f"
+                )
+                qty_opts = sorted(df["Order Item Quantity"].dropna().astype(int).unique().tolist())
+                qty_med = int(df["Order Item Quantity"].median())
+                user_input["Order Item Quantity"] = st.select_slider(
+                    "Order Item Quantity",
+                    options=qty_opts,
+                    value=qty_med if qty_med in qty_opts else qty_opts[0]
+                )
+                user_input["Product Price"] = st.number_input(
+                    "Product Price",
+                    min_value=float(df["Product Price"].min()),
+                    max_value=float(df["Product Price"].max()),
+                    value=float(df["Product Price"].median()),
+                    step=1.0,
+                    format="%.2f"
+                )
+                user_input["Sales"] = st.number_input(
+                    "Sales",
+                    min_value=float(df["Sales"].min()),
+                    max_value=float(df["Sales"].max()),
+                    value=float(df["Sales"].median()),
+                    step=1.0,
+                    format="%.2f"
+                )
+
+            submitted = st.form_submit_button(
+                "Predict Late-Delivery Risk",
+                type="primary",
+                use_container_width=True
+            )
+
+        if submitted:
+            input_df = pd.DataFrame([user_input], columns=SELECTED_FEATURES)
+            pred_class = int(model.predict(input_df)[0])
+            probs = model.predict_proba(input_df)[0]
+            class_probs = dict(zip(model.named_steps["classifier"].classes_, probs))
+
+            if pred_class == 1:
+                st.error("⚠️ High Risk of Late Delivery (Class 1)")
+            else:
+                st.success("✅ Low Risk of Late Delivery (Class 0)")
+
+            p_col1, p_col2 = st.columns(2)
+            p_col1.metric("No-Risk Probability (0)", f"{class_probs.get(0, 0.0):.2%}")
+            p_col2.metric("Late-Risk Probability (1)", f"{class_probs.get(1, 0.0):.2%}")

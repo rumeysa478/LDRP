@@ -1,13 +1,12 @@
 import pandas as pd
 
 df = pd.read_csv(
-    "DataCoSupplyChainDataset.csv",
+    "data/DataCoSupplyChainDataset.csv",
     encoding="latin1",
     low_memory=False
 )
 
-selected_columns = [
-    "Late_delivery_risk",
+features = [
     "Type",
     "Category Name",
     "Customer Segment",
@@ -28,22 +27,19 @@ selected_columns = [
     "Sales"
 ]
 
-df = df[selected_columns]
+target = "Late_delivery_risk"
 
-# sınıf dağılımını koruyarak örnekleme
-df_clean = (
-    df.groupby("Late_delivery_risk", group_keys=False)
-      .apply(
-          lambda x: x.sample(
-              min(10000, len(x)),
-              random_state=42
-          )
-      )
+sample_df = df.sample(
+    n=20000,
+    random_state=42
 )
 
-df_clean.to_csv(
-    "DataCoSupplyChain_clean.csv",
+sample_df = sample_df[[target] + features]
+
+print(sample_df.columns.tolist())
+print(sample_df.shape)
+
+sample_df.to_csv(
+    "data/DataCoSupplyChain_clean.csv",
     index=False
 )
-
-print(df_clean.shape)

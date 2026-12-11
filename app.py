@@ -733,140 +733,146 @@ with tab6:
         st.metric("Test Accuracy", f"{accuracy:.2%}")
         st.metric("Test Error Rate", f"{error_rate:.2%}")
 
-    with pred_col:
-        with st.form("prediction_form"):
-            user_input = {}
-            f1, f2 = st.columns(2)
+with pred_col:
+    st.subheader("Shipping & Region Selection (Updates Live)")
+    d1, d2 = st.columns(2)
 
-            with f1:
-                user_input["Type"] = st.selectbox(
-                    "Payment Type",
-                    sorted(df["Type"].dropna().unique().tolist())
-                )
-                user_input["Category Name"] = st.selectbox(
-                    "Category Name",
-                    sorted(df["Category Name"].dropna().unique().tolist())
-                )
-                user_input["Customer Segment"] = st.selectbox(
-                    "Customer Segment",
-                    sorted(df["Customer Segment"].dropna().unique().tolist())
-                )
+    with d1:
+        selected_market = st.selectbox(
+            "Market",
+            sorted(df["Market"].dropna().unique().tolist())
+        )
+        market_df = df[df["Market"] == selected_market]
 
-                selected_market = st.selectbox(
-                    "Market",
-                    sorted(df["Market"].dropna().unique().tolist())
-                )
-                user_input["Market"] = selected_market
+        selected_region = st.selectbox(
+            "Order Region",
+            sorted(market_df["Order Region"].dropna().unique().tolist())
+        )
+        region_df = market_df[market_df["Order Region"] == selected_region]
 
-                market_df = df[df["Market"] == selected_market]
-                selected_region = st.selectbox(
-                    "Order Region",
-                    sorted(market_df["Order Region"].dropna().unique().tolist())
-                )
-                user_input["Order Region"] = selected_region
+        selected_country = st.selectbox(
+            "Order Country",
+            sorted(region_df["Order Country"].dropna().unique().tolist())
+        )
 
-                region_df = market_df[market_df["Order Region"] == selected_region]
-                selected_country = st.selectbox(
-                    "Order Country",
-                    sorted(region_df["Order Country"].dropna().unique().tolist())
-                )
-                user_input["Order Country"] = selected_country
+    with d2:
+        shipping_mode = st.selectbox(
+            "Shipping Mode",
+            sorted(df["Shipping Mode"].dropna().unique().tolist())
+        )
+        sched_days_opts = sorted(
+            df.loc[df["Shipping Mode"] == shipping_mode, "Days for shipment (scheduled)"]
+            .dropna().astype(int).unique().tolist()
+        )
+        if not sched_days_opts:
+            sched_days_opts = [0]
 
-                shipping_mode = st.selectbox(
-                    "Shipping Mode",
-                    sorted(df["Shipping Mode"].dropna().unique().tolist())
-                )
-                user_input["Shipping Mode"] = shipping_mode
-
-                sched_days_opts = sorted(
-                    df.loc[df["Shipping Mode"] == shipping_mode, "Days for shipment (scheduled)"]
-                    .dropna().astype(int).unique().tolist()
-                )
-                if not sched_days_opts:
-                    sched_days_opts = [0]
-
-                if len(sched_days_opts) == 1:
-                    st.number_input(
-                        "Days for shipment (scheduled)",
-                        min_value=sched_days_opts[0],
-                        max_value=sched_days_opts[0],
-                        value=sched_days_opts[0],
-                        disabled=True
-                    )
-                    user_input["Days for shipment (scheduled)"] = sched_days_opts[0]
-                else:
-                    user_input["Days for shipment (scheduled)"] = st.select_slider(
-                        "Days for shipment (scheduled)",
-                        options=sched_days_opts,
-                        value=sched_days_opts[0]
-                    )
-
-            with f2:
-                user_input["Order Status"] = st.selectbox(
-                    "Order Status",
-                    sorted(df["Order Status"].dropna().unique().tolist())
-                )
-                user_input["Benefit per order"] = st.number_input(
-                    "Benefit per order",
-                    min_value=float(df["Benefit per order"].min()),
-                    max_value=float(df["Benefit per order"].max()),
-                    value=float(df["Benefit per order"].median()),
-                    step=1.0,
-                    format="%.2f"
-                )
-                user_input["Sales per customer"] = st.number_input(
-                    "Sales per customer",
-                    min_value=float(df["Sales per customer"].min()),
-                    max_value=float(df["Sales per customer"].max()),
-                    value=float(df["Sales per customer"].median()),
-                    step=1.0,
-                    format="%.2f"
-                )
-                user_input["Order Item Discount"] = st.number_input(
-                    "Order Item Discount",
-                    min_value=float(df["Order Item Discount"].min()),
-                    max_value=float(df["Order Item Discount"].max()),
-                    value=float(df["Order Item Discount"].median()),
-                    step=1.0,
-                    format="%.2f"
-                )
-                user_input["Order Item Discount Rate"] = st.slider(
-                    "Order Item Discount Rate",
-                    min_value=float(df["Order Item Discount Rate"].min()),
-                    max_value=float(df["Order Item Discount Rate"].max()),
-                    value=float(df["Order Item Discount Rate"].median()),
-                    step=0.01,
-                    format="%.2f"
-                )
-                qty_opts = sorted(df["Order Item Quantity"].dropna().astype(int).unique().tolist())
-                qty_med = int(df["Order Item Quantity"].median())
-                user_input["Order Item Quantity"] = st.select_slider(
-                    "Order Item Quantity",
-                    options=qty_opts,
-                    value=qty_med if qty_med in qty_opts else qty_opts[0]
-                )
-                user_input["Product Price"] = st.number_input(
-                    "Product Price",
-                    min_value=float(df["Product Price"].min()),
-                    max_value=float(df["Product Price"].max()),
-                    value=float(df["Product Price"].median()),
-                    step=1.0,
-                    format="%.2f"
-                )
-                user_input["Sales"] = st.number_input(
-                    "Sales",
-                    min_value=float(df["Sales"].min()),
-                    max_value=float(df["Sales"].max()),
-                    value=float(df["Sales"].median()),
-                    step=1.0,
-                    format="%.2f"
-                )
-
-            submitted = st.form_submit_button(
-                "Predict Late-Delivery Risk",
-                type="primary",
-                use_container_width=True
+        if len(sched_days_opts) == 1:
+            st.number_input(
+                "Days for shipment (scheduled)",
+                min_value=sched_days_opts[0],
+                max_value=sched_days_opts[0],
+                value=sched_days_opts[0],
+                disabled=True
             )
+            selected_sched_days = sched_days_opts[0]
+        else:
+            selected_sched_days = st.select_slider(
+                "Days for shipment (scheduled)",
+                options=sched_days_opts,
+                value=sched_days_opts[0]
+            )
+
+    with st.form("prediction_form"):
+        user_input = {
+            "Market": selected_market,
+            "Order Region": selected_region,
+            "Order Country": selected_country,
+            "Shipping Mode": shipping_mode,
+            "Days for shipment (scheduled)": selected_sched_days,
+        }
+        f1, f2 = st.columns(2)
+
+        with f1:
+            user_input["Type"] = st.selectbox(
+                "Payment Type",
+                sorted(df["Type"].dropna().unique().tolist())
+            )
+            user_input["Category Name"] = st.selectbox(
+                "Category Name",
+                sorted(df["Category Name"].dropna().unique().tolist())
+            )
+            user_input["Customer Segment"] = st.selectbox(
+                "Customer Segment",
+                sorted(df["Customer Segment"].dropna().unique().tolist())
+            )
+
+        with f2:
+            user_input["Order Status"] = st.selectbox(
+                "Order Status",
+                sorted(df["Order Status"].dropna().unique().tolist())
+            )
+            user_input["Benefit per order"] = st.number_input(
+                "Benefit per order",
+                min_value=float(df["Benefit per order"].min()),
+                max_value=float(df["Benefit per order"].max()),
+                value=float(df["Benefit per order"].median()),
+                step=1.0,
+                format="%.2f"
+            )
+            user_input["Sales per customer"] = st.number_input(
+                "Sales per customer",
+                min_value=float(df["Sales per customer"].min()),
+                max_value=float(df["Sales per customer"].max()),
+                value=float(df["Sales per customer"].median()),
+                step=1.0,
+                format="%.2f"
+            )
+            user_input["Order Item Discount"] = st.number_input(
+                "Order Item Discount",
+                min_value=float(df["Order Item Discount"].min()),
+                max_value=float(df["Order Item Discount"].max()),
+                value=float(df["Order Item Discount"].median()),
+                step=1.0,
+                format="%.2f"
+            )
+            user_input["Order Item Discount Rate"] = st.slider(
+                "Order Item Discount Rate",
+                min_value=float(df["Order Item Discount Rate"].min()),
+                max_value=float(df["Order Item Discount Rate"].max()),
+                value=float(df["Order Item Discount Rate"].median()),
+                step=0.01,
+                format="%.2f"
+            )
+            qty_opts = sorted(df["Order Item Quantity"].dropna().astype(int).unique().tolist())
+            qty_med = int(df["Order Item Quantity"].median())
+            user_input["Order Item Quantity"] = st.select_slider(
+                "Order Item Quantity",
+                options=qty_opts,
+                value=qty_med if qty_med in qty_opts else qty_opts[0]
+            )
+            user_input["Product Price"] = st.number_input(
+                "Product Price",
+                min_value=float(df["Product Price"].min()),
+                max_value=float(df["Product Price"].max()),
+                value=float(df["Product Price"].median()),
+                step=1.0,
+                format="%.2f"
+            )
+            user_input["Sales"] = st.number_input(
+                "Sales",
+                min_value=float(df["Sales"].min()),
+                max_value=float(df["Sales"].max()),
+                value=float(df["Sales"].median()),
+                step=1.0,
+                format="%.2f"
+            )
+
+        submitted = st.form_submit_button(
+            "Predict Late-Delivery Risk",
+            type="primary",
+            use_container_width=True
+        )
 
         if submitted:
             input_df = pd.DataFrame([user_input], columns=SELECTED_FEATURES)

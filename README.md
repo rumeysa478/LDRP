@@ -21,3 +21,9 @@ LDRP/
 ├── README.md
 └── data/
     └── DataCoSupplyChain_clean.csv
+
+Veri Hazırlama ve ÇalıştırmaVeri setini oluşturma (prepare_dataset.py):
+data/DataCoSupplyChainDataset.csv dosyasından 20.000 satırlık örnekleme alarak data/DataCoSupplyChain_clean.csv üretir (Late_delivery_risk hedef sütunu ve 18 özellik).   Bashpython prepare_dataset.py
+Uygulamayı başlatma (app.py):
+app.py, data/DataCoSupplyChain_clean.csv dosyasını okur ve 16 tahmin değişkeniyle (8 kategorik + 8 sayısal) modeli eğitir[cite: 1].Bashpython -m streamlit run app.py
+Kullanılan Kütüphanelerstreamlit, pandas, numpymatplotlib, seabornscikit-learn[cite: 1]

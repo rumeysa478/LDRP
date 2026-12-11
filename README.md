@@ -1,4 +1,4 @@
-```markdown
+
 # LDRP — Late Delivery Risk Prediction
 
 Tedarik zinciri siparişlerinde gecikme teslimat riskini (`Late_delivery_risk`) tahmin eden etkileşimli bir Streamlit uygulamasıdır.
@@ -54,8 +54,3 @@ python -m streamlit run app.py
 * `matplotlib`, `seaborn`
 * `scikit-learn`
 
-
-
-```
-
-```

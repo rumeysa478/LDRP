@@ -1,7 +1,11 @@
 
-# LDRP — Late Delivery Risk Prediction
+# Late Delivery Risk Prediction in Supply Chains (LDRP)
 
-Tedarik zinciri siparişlerinde gecikme teslimat riskini (`Late_delivery_risk`) tahmin eden etkileşimli bir Streamlit uygulamasıdır.
+* **Student Name & Surname:** [Rumeysa Aydın]
+* **Student Number:** [0515240007]
+* **Live App Link:** [https://your-app-name.streamlit.app]
+* **GitHub Repository:** https://github.com/rumeysa478/LDRP
+
 
 ## Özellikler
 

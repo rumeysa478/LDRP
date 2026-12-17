@@ -580,6 +580,19 @@ with tab3:
     st.pyplot(fig)
     plt.close(fig)
 
+    st.info(
+        "**What it shows:** Pairwise Pearson correlation coefficients among the numeric "
+        "features and the target variable (`Late_delivery_risk`).\n\n"
+        "**Observation:** `Days for shipment (scheduled)` shows a moderate negative "
+        "correlation (`-0.37`) with `Late_delivery_risk`, while strong positive correlations "
+        "appear between `Sales per customer` and `Sales` (`0.99`), `Product Price` and "
+        "`Sales` (`0.79`), `Product Price` and `Sales per customer` (`0.78`), and "
+        "`Order Item Discount` and `Order Item Discount Rate` (`0.65`).\n\n"
+        "**Meaning for preprocessing & modeling:** Shorter scheduled shipping windows "
+        "align with higher late-delivery risk, while tree-based `RandomForestClassifier` "
+        "splits do not require feature scaling despite differing numeric ranges."
+    )
+
     scale_df = (
         df[NUMERIC_FEATURES]
         .agg(["min", "max", "mean", "std"])

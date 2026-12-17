@@ -1,18 +1,29 @@
-import streamlit as st
-import pandas as pd
-import numpy as np
+import datetime
+import json
+
 import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
 import seaborn as sns
-import unicodedata
+import streamlit as st
+from sklearn.dummy import DummyClassifier
+from sklearn.inspection import permutation_importance
+from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
 
-from sklearn.model_selection import train_test_split
-from sklearn.compose import ColumnTransformer
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder
-from sklearn.impute import SimpleImputer
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import accuracy_score, confusion_matrix, classification_report
-
+from common import (
+    CATEGORICAL_FEATURES,
+    CV_RESULTS_PATH,
+    DATA_PATH,
+    DATE_FEATURES,
+    NUMERIC_FEATURES,
+    RANDOM_STATE,
+    SELECTED_FEATURES,
+    TARGET,
+    build_pipeline,
+    load_best_params,
+    load_data,
+    split_data,
+)
 
 # ===================================================
 # PAGE CONFIGURATION
@@ -21,307 +32,170 @@ from sklearn.metrics import accuracy_score, confusion_matrix, classification_rep
 st.set_page_config(
     page_title="Late Delivery Risk Prediction",
     page_icon="📦",
-    layout="wide"
+    layout="wide",
 )
 
 st.title("📦 Late Delivery Risk Prediction in Supply Chains")
 st.caption(
-    "An interactive classification application for predicting "
-    "late-delivery risk in supply-chain orders."
+    "An interactive classification application that predicts, at the moment an order "
+    "is placed, whether it is at risk of being delivered late."
 )
-
 
 # ===================================================
 # CONSTANTS & DATASET METADATA
 # ===================================================
 
-DATASET_NAME = "DataCo Smart Supply Chain for Big Data Analysis (Cleaned 20k Sample)"
-DATASET_SOURCE_URL = "https://www.kaggle.com/datasets/shashwatwork/dataco-smart-supply-chain-for-big-data-analysis"
+DATASET_NAME = "DataCo Smart Supply Chain for Big Data Analysis (60,000-row random sample)"
+DATASET_SOURCE_URL = (
+    "https://www.kaggle.com/datasets/shashwatwork/dataco-smart-supply-chain-for-big-data-analysis"
+)
 
-TARGET = "Late_delivery_risk"
+CLASS_NAMES = {0: "No Late-Delivery Risk", 1: "Late-Delivery Risk"}
+CLASS_COLORS = {"No Late-Delivery Risk": "#2E8B57", "Late-Delivery Risk": "#D9534F"}
+TOP_K = 8
 
-NUMERIC_FEATURES = [
-    "Days for shipment (scheduled)",
-    "Benefit per order",
-    "Sales per customer",
-    "Order Item Discount",
-    "Order Item Discount Rate",
-    "Order Item Quantity",
-    "Product Price",
-    "Sales"
-]
-
-CATEGORICAL_FEATURES = [
-    "Type",
-    "Category Name",
-    "Customer Segment",
-    "Market",
-    "Order Region",
-    "Order Country",
-    "Shipping Mode",
-    "Order Status"
-]
-
-SELECTED_FEATURES = CATEGORICAL_FEATURES + NUMERIC_FEATURES
+# Numeric columns that are shown in the charts (all numeric predictors).
+PLOT_NUMERIC = NUMERIC_FEATURES
 
 
 # ===================================================
-# HELPER FUNCTIONS
-# ===================================================
-
-def repair_text(value):
-    """Repairs common Mojibake / encoding issues such as MÃ©xico -> México."""
-    if not isinstance(value, str):
-        return value
-
-    value = value.strip()
-
-    try:
-        if any(symbol in value for symbol in ["Ã", "Â", ""]):
-            value = value.encode("latin1").decode("utf-8")
-    except (UnicodeEncodeError, UnicodeDecodeError):
-        pass
-
-    return value.strip()
-
-
-def normalize_country_key(value):
-    """Normalizes country names for lookup matching."""
-    value = repair_text(value)
-    if not isinstance(value, str):
-        return value
-
-    value = unicodedata.normalize("NFKD", value)
-    value = "".join(ch for ch in value if not unicodedata.combining(ch))
-    return value.strip().lower()
-
-
-COUNTRY_TRANSLATIONS = {
-    "alemania": "Germany",
-    "arabia saudita": "Saudi Arabia",
-    "argelia": "Algeria",
-    "austria": "Austria",
-    "australia": "Australia",
-    "belgica": "Belgium",
-    "brasil": "Brazil",
-    "canada": "Canada",
-    "chile": "Chile",
-    "china": "China",
-    "colombia": "Colombia",
-    "corea del sur": "South Korea",
-    "costa rica": "Costa Rica",
-    "cuba": "Cuba",
-    "dinamarca": "Denmark",
-    "ecuador": "Ecuador",
-    "egipto": "Egypt",
-    "el salvador": "El Salvador",
-    "emiratos arabes unidos": "United Arab Emirates",
-    "eslovaquia": "Slovakia",
-    "eslovenia": "Slovenia",
-    "espana": "Spain",
-    "estados unidos": "United States",
-    "ee. uu.": "United States",
-    "finlandia": "Finland",
-    "francia": "France",
-    "grecia": "Greece",
-    "guatemala": "Guatemala",
-    "haiti": "Haiti",
-    "holanda": "Netherlands",
-    "honduras": "Honduras",
-    "hong kong": "Hong Kong",
-    "hungria": "Hungary",
-    "india": "India",
-    "indonesia": "Indonesia",
-    "irak": "Iraq",
-    "irlanda": "Ireland",
-    "israel": "Israel",
-    "italia": "Italy",
-    "japon": "Japan",
-    "jordania": "Jordan",
-    "kenia": "Kenya",
-    "libano": "Lebanon",
-    "malasia": "Malaysia",
-    "marruecos": "Morocco",
-    "mexico": "Mexico",
-    "nicaragua": "Nicaragua",
-    "nigeria": "Nigeria",
-    "noruega": "Norway",
-    "nueva zelanda": "New Zealand",
-    "pakistan": "Pakistan",
-    "panama": "Panama",
-    "paraguay": "Paraguay",
-    "peru": "Peru",
-    "polonia": "Poland",
-    "portugal": "Portugal",
-    "puerto rico": "Puerto Rico",
-    "reino unido": "United Kingdom",
-    "republica checa": "Czech Republic",
-    "republica dominicana": "Dominican Republic",
-    "rumania": "Romania",
-    "rusia": "Russia",
-    "senegal": "Senegal",
-    "singapur": "Singapore",
-    "sudafrica": "South Africa",
-    "sudan": "Sudan",
-    "suecia": "Sweden",
-    "suiza": "Switzerland",
-    "tailandia": "Thailand",
-    "tanzania": "Tanzania",
-    "turquia": "Turkey",
-    "ucrania": "Ukraine",
-    "uruguay": "Uruguay",
-    "venezuela": "Venezuela",
-    "vietnam": "Vietnam"
-}
-
-
-def translate_country(value):
-    repaired_value = repair_text(value)
-    normalized_key = normalize_country_key(repaired_value)
-    return COUNTRY_TRANSLATIONS.get(normalized_key, repaired_value)
-
-
-# ===================================================
-# LOAD AND CLEAN DATA
+# LOAD DATA
 # ===================================================
 
 @st.cache_data(show_spinner=False)
-def load_data():
-    data = pd.read_csv(
-        "data/DataCoSupplyChain_clean.csv",
-        encoding="latin1",
-        low_memory=False
-    )
-
-    data.columns = data.columns.str.strip()
-
-    required_columns = [TARGET] + SELECTED_FEATURES
-    missing_columns = [col for col in required_columns if col not in data.columns]
-    if missing_columns:
-        raise ValueError(
-            "Missing required columns in dataset: " + ", ".join(missing_columns)
-        )
-
-    data = data[required_columns].copy()
-
-    for col in data.select_dtypes(include="object").columns:
-        data[col] = data[col].apply(repair_text)
-
-    market_names = {
-        "LATAM": "Latin America",
-        "USCA": "United States and Canada",
-        "Pacific Asia": "Pacific Asia",
-        "Europe": "Europe",
-        "Africa": "Africa"
-    }
-    data["Market"] = data["Market"].replace(market_names)
-
-    data["Order Region"] = (
-        data["Order Region"]
-        .astype(str)
-        .str.strip()
-        .str.replace(r"\s+", " ", regex=True)
-        .replace({
-            "South of USA": "Southern United States",
-            "West of USA": "Western United States",
-            "East of USA": "Eastern United States",
-            "US Center": "Central United States"
-        })
-    )
-
-    data["Order Country"] = data["Order Country"].apply(translate_country)
-
-    for col in [TARGET] + NUMERIC_FEATURES:
-        data[col] = pd.to_numeric(data[col], errors="coerce")
-
-    data = data.dropna(subset=[TARGET]).copy()
-    data[TARGET] = data[TARGET].astype(int)
-    data = data.drop_duplicates().reset_index(drop=True)
-
-    return data
+def get_data():
+    return load_data()
 
 
 try:
-    df = load_data()
+    df = get_data()
 except FileNotFoundError:
-    st.error("Dataset file not found at 'data/DataCoSupplyChain_clean.csv'.")
+    st.error(f"Dataset file not found at '{DATA_PATH}'.")
     st.stop()
-except pd.errors.EmptyDataError:
-    st.error("Dataset file 'data/DataCoSupplyChain_clean.csv' is empty.")
-    st.stop()
-except ValueError as error:
+except (pd.errors.EmptyDataError, ValueError) as error:
     st.error(str(error))
     st.stop()
 
+X_train, X_test, y_train, y_test = split_data(df)
+
+best_params, tuning_info = load_best_params()
+
 
 # ===================================================
-# TRAIN / TEST SPLIT & LEAKAGE-FREE PIPELINE
+# MODEL (leakage-free Pipeline, trained on the training set only)
 # ===================================================
-
-X = df[SELECTED_FEATURES].copy()
-y = df[TARGET].copy()
-
-X_train, X_test, y_train, y_test = train_test_split(
-    X,
-    y,
-    test_size=0.20,
-    random_state=42,
-    stratify=y
-)
-
-numeric_pipeline = Pipeline(
-    steps=[
-        ("imputer", SimpleImputer(strategy="median"))
-    ]
-)
-
-categorical_pipeline = Pipeline(
-    steps=[
-        ("imputer", SimpleImputer(strategy="most_frequent")),
-        ("encoder", OneHotEncoder(handle_unknown="ignore", sparse_output=True))
-    ]
-)
-
-preprocessor = ColumnTransformer(
-    transformers=[
-        ("numeric", numeric_pipeline, NUMERIC_FEATURES),
-        ("categorical", categorical_pipeline, CATEGORICAL_FEATURES)
-    ]
-)
-
 
 @st.cache_resource(show_spinner="Training the classification model...")
-def train_model(training_features, training_target, test_features, test_target):
-    classification_pipeline = Pipeline(
-        steps=[
-            ("preprocessor", preprocessor),
-            (
-                "classifier",
-                RandomForestClassifier(
-                    n_estimators=150,
-                    max_depth=18,
-                    min_samples_leaf=2,
-                    random_state=42,
-                    n_jobs=-1,
-                    class_weight="balanced"
-                )
-            )
-        ]
+def train_model(_X_train, _y_train, params_json):
+    pipeline = build_pipeline(json.loads(params_json))
+    pipeline.fit(_X_train, _y_train)
+    return pipeline
+
+
+model = train_model(X_train, y_train, json.dumps(best_params, sort_keys=True))
+
+y_pred = model.predict(X_test)
+accuracy = accuracy_score(y_test, y_pred)
+error_rate = 1.0 - accuracy
+
+# Reference points that make the accuracy easier to judge.
+majority_model = DummyClassifier(strategy="most_frequent").fit(X_train, y_train)
+baseline_accuracy = accuracy_score(y_test, majority_model.predict(X_test))
+
+mode_rule = y_train.groupby(X_train["Shipping Mode"]).agg(lambda s: int(s.mean() > 0.5))
+rule_accuracy = accuracy_score(y_test, X_test["Shipping Mode"].map(mode_rule).fillna(1).astype(int))
+
+
+@st.cache_resource(show_spinner="Computing feature importances on the training set...")
+def compute_importances(_model, _X_train, _y_train, _X_test, _y_test, params_json):
+    """All rankings are computed from the TRAINING set only."""
+    prep = _model.named_steps["preprocessor"]
+    rf = _model.named_steps["classifier"]
+    imp = rf.feature_importances_
+
+    # Aggregate one-hot columns back to the original variable.
+    aggregated = {}
+    for i, feat in enumerate(NUMERIC_FEATURES):
+        aggregated[feat] = float(imp[i])
+    ohe = prep.named_transformers_["categorical"].named_steps["encoder"]
+    offset = len(NUMERIC_FEATURES)
+    for feat, cats in zip(CATEGORICAL_FEATURES, ohe.categories_):
+        aggregated[feat] = float(imp[offset:offset + len(cats)].sum())
+        offset += len(cats)
+
+    rf_df = (
+        pd.DataFrame({"Feature": list(aggregated), "RF Importance": list(aggregated.values())})
+        .sort_values("RF Importance", ascending=False)
+        .reset_index(drop=True)
     )
 
-    classification_pipeline.fit(training_features, training_target)
-    test_predictions = classification_pipeline.predict(test_features)
-    model_accuracy = accuracy_score(test_target, test_predictions)
-    model_error_rate = 1.0 - model_accuracy
+    encoded_df = (
+        pd.DataFrame({"Encoded Feature": prep.get_feature_names_out(), "Importance": imp})
+        .sort_values("Importance", ascending=False)
+        .reset_index(drop=True)
+    )
 
-    return classification_pipeline, test_predictions, model_accuracy, 
+    # Permutation importance on a training subsample (works on the raw columns).
+    sub = _X_train.sample(n=min(3000, len(_X_train)), random_state=RANDOM_STATE)
+    perm = permutation_importance(
+        _model, sub, _y_train.loc[sub.index],
+        n_repeats=3, random_state=RANDOM_STATE, scoring="accuracy", n_jobs=1,
+    )
+    perm_df = (
+        pd.DataFrame({
+            "Feature": SELECTED_FEATURES,
+            "Permutation Importance": perm.importances_mean,
+            "Std": perm.importances_std,
+        })
+        .sort_values("Permutation Importance", ascending=False)
+        .reset_index(drop=True)
+    )
 
-model, y_pred, accuracy, error_rate = train_model(X_train, y_train, X_test, y_test)
+    # Feature selection: retrain with the top-k features of the training-set ranking.
+    top_features = rf_df.head(TOP_K)["Feature"].tolist()
+    top_cat = [f for f in top_features if f in CATEGORICAL_FEATURES]
+    top_num = [f for f in top_features if f in NUMERIC_FEATURES]
+    topk_model = build_pipeline(json.loads(params_json), numeric=top_num, categorical=top_cat)
+    topk_model.fit(_X_train[top_features], _y_train)
+    topk_accuracy = accuracy_score(_y_test, topk_model.predict(_X_test[top_features]))
+
+    return rf_df, encoded_df, perm_df, top_features, topk_accuracy
+
+
+rf_df, encoded_df, perm_df, top_features, topk_accuracy = compute_importances(
+    model, X_train, y_train, X_test, y_test, json.dumps(best_params, sort_keys=True)
+)
 
 
 # ===================================================
-# TABS
+# SIDEBAR - MODEL PERFORMANCE (always visible)
 # ===================================================
+
+with st.sidebar:
+    st.header("Model Performance")
+    st.caption("Random Forest, evaluated on the held-out 20% test set.")
+    st.metric("Test Accuracy", f"{accuracy:.2%}")
+    st.metric("Test Error Rate (1 - Accuracy)", f"{error_rate:.2%}")
+    st.metric("Majority-class baseline", f"{baseline_accuracy:.2%}")
+    st.caption(
+        "Accuracy is reported honestly, without leakage. Columns that reveal the delivery "
+        "outcome are not used (see Tab 1 and Tab 5)."
+    )
+
+
+# ===================================================
+# HELPERS
+# ===================================================
+
+def prepare_plot_frame():
+    frame = df.copy()
+    frame["Delivery Risk"] = frame[TARGET].map(CLASS_NAMES)
+    return frame
+
+
+def class_median(column):
+    return df.groupby(TARGET)[column].median()
+
 
 tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
     "1. Data Overview",
@@ -329,7 +203,7 @@ tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
     "3. Preprocessing",
     "4. Feature Importance",
     "5. Classification Model",
-    "6. Prediction"
+    "6. Prediction",
 ])
 
 
@@ -343,20 +217,29 @@ with tab1:
     st.markdown(
         f"""
         * **Dataset:** {DATASET_NAME}
-        * **Source:** [{DATASET_SOURCE_URL}]({DATASET_SOURCE_URL})
-        * **What each row represents:** A supply-chain order line item with shipping mode, scheduled delivery days, order financials, and customer/region attributes.
-        * **Why it matters today:** Late deliveries increase logistics costs, erode customer trust, and disrupt inventory planning in e-commerce and global supply chains. Logistics managers and operations teams can use early risk predictions to prioritize high-risk shipments or adjust shipping modes proactively.
-        * **Target variable:** `Late_delivery_risk` (`0` = No late-delivery risk, `1` = Late-delivery risk).
+        * **Source:** [{DATASET_SOURCE_URL}]({DATASET_SOURCE_URL}) (DataCo Global order data; original creators: Constante, Silva & Pereira, 2019 - check the Kaggle page for the license terms).
+        * **What each row represents:** one order line item of an online retailer, with its shipping mode, scheduled delivery days, financial values, product category, customer/region attributes and order date.
+        * **Why it matters today:** late deliveries raise logistics costs, erode customer trust and disrupt inventory planning in e-commerce and global supply chains. Logistics managers and operations teams can use an early risk estimate to prioritise high-risk shipments or change the shipping mode **before** the order leaves the warehouse.
+        * **Target variable:** `{TARGET}` (`0` = no late-delivery risk, `1` = late-delivery risk).
+        * **Sampling:** a random sample of 60,000 of the ~180,000 rows (`random_state=42`), created by `prepare_dataset.py`.
         """
+    )
+
+    st.warning(
+        "**Leakage prevention.** Only information that is known when the order is placed is "
+        "used as a predictor. `Days for shipping (real)`, `Delivery Status` and `shipping date` "
+        "are excluded because they reveal the outcome. `Order Status` is excluded too: cancelled "
+        "and suspected-fraud orders always have a late-risk of 0, so this column carries "
+        "outcome-time information."
     )
 
     m1, m2, m3 = st.columns(3)
     m1.metric("Rows", f"{df.shape[0]:,}")
-    m2.metric("Columns", f"{df.shape[1]}")
+    m2.metric("Columns (incl. target)", f"{df.shape[1]}")
     m3.metric("Predictive Variables", f"{len(SELECTED_FEATURES)}")
 
     st.subheader("Data Preview")
-    st.dataframe(df.head(10), use_container_width=True)
+    st.dataframe(df.head(10))
 
     c1, c2 = st.columns(2)
     with c1:
@@ -366,37 +249,27 @@ with tab1:
             * **Target:** `{TARGET}`
             * **Categorical predictors ({len(CATEGORICAL_FEATURES)}):** `{", ".join(CATEGORICAL_FEATURES)}`
             * **Numeric predictors ({len(NUMERIC_FEATURES)}):** `{", ".join(NUMERIC_FEATURES)}`
+            * `Order Year/Month/Day/Weekday/Hour` are derived from the order date.
             """
         )
     with c2:
         st.subheader("Data Types")
         dtypes_df = (
-            df.dtypes.astype(str)
-            .rename("Data Type")
-            .reset_index()
-            .rename(columns={"index": "Column"})
+            df.dtypes.astype(str).rename("Data Type").reset_index().rename(columns={"index": "Column"})
         )
-        st.dataframe(dtypes_df, hide_index=True, use_container_width=True)
+        st.dataframe(dtypes_df, hide_index=True)
 
     st.subheader("Summary Statistics (Numeric Variables)")
-    st.dataframe(df[NUMERIC_FEATURES + [TARGET]].describe().T, use_container_width=True)
+    st.dataframe(df[NUMERIC_FEATURES + [TARGET]].describe().T)
 
     st.subheader("Target Class Distribution")
     target_counts = df[TARGET].value_counts().sort_index()
-    plot_target = df.copy()
-    plot_target["Delivery Risk"] = plot_target[TARGET].map({
-        0: "No Late-Delivery Risk (0)",
-        1: "Late-Delivery Risk (1)"
-    })
+    plot_target = prepare_plot_frame()
 
     fig, ax = plt.subplots(figsize=(7, 4))
     sns.countplot(
-        data=plot_target,
-        x="Delivery Risk",
-        hue="Delivery Risk",
-        palette=["#2E8B57", "#D9534F"],
-        legend=False,
-        ax=ax
+        data=plot_target, x="Delivery Risk", hue="Delivery Risk",
+        order=list(CLASS_NAMES.values()), palette=CLASS_COLORS, legend=False, ax=ax,
     )
     ax.set_title("Target Class Distribution")
     ax.set_xlabel("Delivery Risk Class")
@@ -407,9 +280,11 @@ with tab1:
     p0 = target_counts.get(0, 0) / len(df)
     p1 = target_counts.get(1, 0) / len(df)
     st.info(
-        f"Class 0 (No Risk) accounts for {p0:.1%} ({target_counts.get(0, 0):,} rows) and "
-        f"Class 1 (Late Risk) accounts for {p1:.1%} ({target_counts.get(1, 0):,} rows). "
-        "Stratified train-test splitting preserves this ratio."
+        f"Class 0 (no risk) accounts for {p0:.1%} ({target_counts.get(0, 0):,} rows) and class 1 "
+        f"(late risk) for {p1:.1%} ({target_counts.get(1, 0):,} rows). The classes are fairly "
+        f"balanced, so a model that always predicts the majority class would already reach "
+        f"{max(p0, p1):.1%} - this is the baseline our model has to beat. Stratified splitting "
+        "keeps this ratio in the training and test sets."
     )
 
 
@@ -419,273 +294,417 @@ with tab1:
 
 with tab2:
     st.header("Data Visualization")
+    st.caption("Use the select boxes to explore other variables.")
 
-    visual_df = df.copy()
-    visual_df["Delivery Risk"] = visual_df[TARGET].map({
-        0: "No Late-Delivery Risk",
-        1: "Late-Delivery Risk"
-    })
+    visual_df = prepare_plot_frame()
+    order = list(CLASS_NAMES.values())
 
+    # ---- 1. Scatter plot ----
     st.subheader("1. Scatter Plot")
-    scatter_sample = visual_df.sample(n=min(5000, len(visual_df)), random_state=42)
     sc_col1, sc_col2 = st.columns([2, 1])
-
     with sc_col1:
+        sx, sy = st.columns(2)
+        x_var = sx.selectbox("X variable", PLOT_NUMERIC, index=PLOT_NUMERIC.index("Sales"), key="sc_x")
+        y_var = sy.selectbox(
+            "Y variable", PLOT_NUMERIC, index=PLOT_NUMERIC.index("Benefit per order"), key="sc_y"
+        )
+        scatter_sample = visual_df.sample(n=min(5000, len(visual_df)), random_state=RANDOM_STATE)
         fig, ax = plt.subplots(figsize=(8, 4.5))
         sns.scatterplot(
-            data=scatter_sample,
-            x="Sales",
-            y="Benefit per order",
-            hue="Delivery Risk",
-            alpha=0.45,
-            palette={"No Late-Delivery Risk": "#2E8B57", "Late-Delivery Risk": "#D9534F"},
-            ax=ax
+            data=scatter_sample, x=x_var, y=y_var, hue="Delivery Risk",
+            hue_order=order, alpha=0.45, palette=CLASS_COLORS, ax=ax,
         )
-        ax.set_title("Sales vs. Benefit per Order by Delivery Risk")
-        ax.set_xlabel("Sales")
-        ax.set_ylabel("Benefit per Order")
+        ax.set_title(f"{x_var} vs. {y_var} by Delivery Risk (5,000-row sample)")
+        ax.set_xlabel(x_var)
+        ax.set_ylabel(y_var)
         st.pyplot(fig)
         plt.close(fig)
-
     with sc_col2:
+        r_xy = df[[x_var, y_var]].corr().iloc[0, 1] if x_var != y_var else 1.0
+        mx, my = class_median(x_var), class_median(y_var)
         st.info(
-            "**What it shows:** The relationship between order sales and benefit per order, "
-            "colored by late-delivery risk.\n\n"
-            "**Observation:** Both classes overlap heavily across the entire value range, "
-            "with several negative-profit outliers (loss-making orders) appearing in both groups.\n\n"
-            "**Meaning for classification:** Financial amounts alone cannot cleanly separate "
-            "late-risk orders from on-time orders, so shipping and regional attributes are "
-            "essential for accurate prediction."
+            f"The plot places each order by **{x_var}** and **{y_var}**; colours show the risk "
+            f"class. The linear correlation between the two axes is r = {r_xy:.2f}. Median "
+            f"{x_var}: {mx.get(0, np.nan):,.1f} (no risk) vs. {mx.get(1, np.nan):,.1f} (late risk); "
+            f"median {y_var}: {my.get(0, np.nan):,.1f} vs. {my.get(1, np.nan):,.1f}. When the two "
+            "colours overlap almost completely, these two variables cannot separate the classes "
+            "on their own, so the model has to combine them with other variables."
         )
 
+    # ---- 2. Histogram ----
     st.subheader("2. Histogram")
     h_col1, h_col2 = st.columns([2, 1])
-
     with h_col1:
+        h_var = st.selectbox("Variable", PLOT_NUMERIC, index=PLOT_NUMERIC.index("Sales"), key="hist_var")
+        upper = visual_df[h_var].quantile(0.99)
+        hist_df = visual_df[visual_df[h_var] <= upper]
         fig, ax = plt.subplots(figsize=(8, 4.5))
         sns.histplot(
-            data=visual_df,
-            x="Sales",
-            hue="Delivery Risk",
-            bins=30,
-            element="step",
-            stat="density",
-            common_norm=False,
-            palette={"No Late-Delivery Risk": "#2E8B57", "Late-Delivery Risk": "#D9534F"},
-            ax=ax
+            data=hist_df, x=h_var, hue="Delivery Risk", hue_order=order, bins=30,
+            element="step", stat="density", common_norm=False, palette=CLASS_COLORS, ax=ax,
         )
-        ax.set_title("Sales Density Distribution by Delivery Risk")
-        ax.set_xlabel("Sales")
+        ax.set_title(f"{h_var}: Density by Delivery Risk (values above the 99th percentile hidden)")
+        ax.set_xlabel(h_var)
         ax.set_ylabel("Density")
         st.pyplot(fig)
         plt.close(fig)
-
     with h_col2:
+        skew = float(df[h_var].skew())
+        shape = "strongly right-skewed" if skew > 1 else "left-skewed" if skew < -1 else "roughly symmetric or mildly skewed"
+        hm = class_median(h_var)
         st.info(
-            "**What it shows:** The normalized density distribution of order sales for each "
-            "delivery risk class.\n\n"
-            "**Observation:** Sales is strongly right-skewed with a long tail of high-value orders, "
-            "and the two class curves follow nearly identical shapes.\n\n"
-            "**Meaning for classification:** Order size by itself is a weak discriminant between "
-            "classes, confirming that the model must rely on combined logistical and operational features."
+            f"**{h_var}** is {shape} (skewness = {skew:.2f}). The median is "
+            f"{hm.get(0, np.nan):,.2f} for no-risk orders and {hm.get(1, np.nan):,.2f} for "
+            "late-risk orders. Density curves that lie on top of each other mean the variable "
+            "is a weak discriminator; visible shifts or different peaks mean the classes behave "
+            "differently on this variable. Skewed variables are not a problem for Random Forest."
         )
 
+    # ---- 3. Box plot ----
     st.subheader("3. Box Plot")
     b_col1, b_col2 = st.columns([2, 1])
-
     with b_col1:
+        b_var = st.selectbox(
+            "Variable", PLOT_NUMERIC, index=PLOT_NUMERIC.index("Benefit per order"), key="box_var"
+        )
         fig, ax = plt.subplots(figsize=(8, 4.5))
         sns.boxplot(
-            data=visual_df,
-            x="Delivery Risk",
-            y="Days for shipment (scheduled)",
-            hue="Delivery Risk",
-            palette={"No Late-Delivery Risk": "#2E8B57", "Late-Delivery Risk": "#D9534F"},
-            legend=False,
-            ax=ax
+            data=visual_df, x="Delivery Risk", y=b_var, hue="Delivery Risk",
+            order=order, palette=CLASS_COLORS, legend=False, ax=ax,
         )
-        ax.set_title("Scheduled Shipping Days by Delivery Risk")
+        ax.set_title(f"{b_var} by Delivery Risk")
         ax.set_xlabel("Delivery Risk")
-        ax.set_ylabel("Scheduled Shipping Days")
+        ax.set_ylabel(b_var)
         st.pyplot(fig)
         plt.close(fig)
-
     with b_col2:
-        st.info(
-            "**What it shows:** The distribution of scheduled shipping days (discrete values "
-            "tied to shipping mode) across delivery risk classes.\n\n"
-            "**Observation:** In the *No Late-Delivery Risk* group, the majority of orders are "
-            "concentrated at 4 days, making the box collapse into a flat line (IQR = 0) with "
-            "0, 1, and 2 days shown as outliers. In contrast, the *Late-Delivery Risk* group "
-            "spans 1 to 4 days with a median of 2 days.\n\n"
-            "**Meaning for classification:** Shorter promised shipping windows (0–2 days) are "
-            "much more strongly associated with late-delivery risk, making scheduled shipping "
-            "days and shipping mode highly informative predictors."
+        grp = df.groupby(TARGET)[b_var]
+        q1, q3 = grp.quantile(0.25), grp.quantile(0.75)
+        med = grp.median()
+        out_share = float(
+            ((df[b_var] < df[b_var].quantile(0.25) - 1.5 * (df[b_var].quantile(0.75) - df[b_var].quantile(0.25)))
+             | (df[b_var] > df[b_var].quantile(0.75) + 1.5 * (df[b_var].quantile(0.75) - df[b_var].quantile(0.25)))).mean()
         )
+        st.info(
+            f"The boxes show the middle 50% of **{b_var}** for each class. Median (no risk / late "
+            f"risk): {med.get(0, np.nan):,.2f} / {med.get(1, np.nan):,.2f}; interquartile range: "
+            f"{(q3.get(0, np.nan) - q1.get(0, np.nan)):,.2f} / {(q3.get(1, np.nan) - q1.get(1, np.nan)):,.2f}. "
+            f"About {out_share:.1%} of all values lie outside the 1.5xIQR whiskers (outliers). "
+            "Boxes at the same height with the same spread mean that the classes are not "
+            "separable with this variable alone."
+        )
+
+    # ---- 4. Bar chart: late rate by category ----
+    st.subheader("4. Late-Delivery Rate by Category (bar chart)")
+    r_col1, r_col2 = st.columns([2, 1])
+    with r_col1:
+        c_var = st.selectbox(
+            "Categorical variable", CATEGORICAL_FEATURES,
+            index=CATEGORICAL_FEATURES.index("Shipping Mode"), key="bar_var",
+        )
+        stats = df.groupby(c_var)[TARGET].agg(["mean", "count"]).reset_index()
+        if len(stats) > 15:
+            stats = stats.nlargest(15, "count")
+        stats = stats.sort_values("mean", ascending=False)
+        overall = df[TARGET].mean()
+        fig, ax = plt.subplots(figsize=(8, max(3.5, 0.4 * len(stats) + 1.5)))
+        ax.barh(stats[c_var].astype(str), stats["mean"], color="#4C72B0")
+        ax.axvline(overall, color="#D9534F", linestyle="--", label=f"Overall rate ({overall:.1%})")
+        ax.invert_yaxis()
+        ax.set_xlim(0, 1)
+        ax.set_title(f"Share of late-risk orders by {c_var}")
+        ax.set_xlabel("Late-delivery rate")
+        ax.set_ylabel(c_var)
+        ax.legend(loc="lower right")
+        st.pyplot(fig)
+        plt.close(fig)
+    with r_col2:
+        top_row, low_row = stats.iloc[0], stats.iloc[-1]
+        st.info(
+            f"For **{c_var}**, the late rate ranges from {low_row['mean']:.1%} "
+            f"({low_row[c_var]}) to {top_row['mean']:.1%} ({top_row[c_var]}), compared with "
+            f"{overall:.1%} overall"
+            + (" (the 15 most frequent categories are shown)." if df[c_var].nunique() > 15 else ".")
+            + " A large spread means that the variable carries real information about the "
+            "target. Shipping Mode is usually the strongest example: faster, more expensive "
+            "modes have tighter promised windows and are therefore late more often."
+        )
+
+
 # ===================================================
 # TAB 3 - DATA PRE-PROCESSING
 # ===================================================
 
 with tab3:
     st.header("Data Pre-processing & Leakage Prevention")
+    st.caption(
+        "Imputation and one-hot encoding are part of the model Pipeline and are fitted on the "
+        "training set only. The outlier and binning demonstrations below also compute their "
+        "thresholds from the training set; they explain the data but are not fed to the model."
+    )
 
-    st.subheader("1. Missing Values & Imputation (Before vs. After)")
-    missing_before = pd.DataFrame({
-        "Column": df.columns,
-        "Missing Before": [int(df[c].isna().sum()) for c in df.columns],
-        "Missing %": [df[c].isna().mean() for c in df.columns]
-    }).sort_values(by="Missing Before", ascending=False)
+    # ---- 1. Missing values ----
+    st.subheader("1. Missing Values & Imputation")
+    all_cols = [TARGET] + SELECTED_FEATURES
+    missing_table = pd.DataFrame({
+        "Column": all_cols,
+        "Missing Values": [int(df[c].isna().sum()) for c in all_cols],
+        "Missing (%)": [float(df[c].isna().mean() * 100) for c in all_cols],
+    }).sort_values("Missing Values", ascending=False)
+    total_missing = int(missing_table["Missing Values"].sum())
 
+    if total_missing == 0:
+        st.success(
+            "**This dataset has no missing values** (0 missing cells in all columns), so "
+            "imputation does not change the data. The Pipeline still contains "
+            "`SimpleImputer` (median for numeric, most-frequent for categorical, fitted on the "
+            "training set) as a safeguard, so the app also works if a value is missing."
+        )
+    else:
+        st.warning(f"{total_missing:,} missing cells were found; they are imputed inside the Pipeline.")
     st.dataframe(
-        missing_before,
-        hide_index=True,
-        use_container_width=True,
-        column_config={"Missing %": st.column_config.NumberColumn(format="%.2%%")}
+        missing_table.head(8), hide_index=True,
+        column_config={"Missing (%)": st.column_config.NumberColumn(format="%.2f%%")},
     )
 
-    num_before_after = pd.DataFrame({
-        "Numeric Feature": NUMERIC_FEATURES,
-        "Train Missing Before": [int(X_train[c].isna().sum()) for c in NUMERIC_FEATURES],
-        "Train Median (Fill Value)": [round(float(X_train[c].median()), 4) for c in NUMERIC_FEATURES],
-        "Missing After Imputation": [0] * len(NUMERIC_FEATURES)
-    })
-    st.dataframe(num_before_after, hide_index=True, use_container_width=True)
-    st.caption(
-        "Median imputation is used for numeric variables to resist skew/outliers, and "
-        "most-frequent imputation is used for categorical variables—fitted strictly on X_train."
-    )
+    # ---- 2. Encoding ----
+    st.subheader("2. Categorical Encoding - One-Hot (Before vs. After)")
+    prep = model.named_steps["preprocessor"]  # fitted on X_train inside the model Pipeline
+    sample_rows = X_train.head(5)
+    encoded = prep.transform(sample_rows)
+    encoded = encoded.toarray() if hasattr(encoded, "toarray") else np.asarray(encoded)
+    encoded_names = [n.split("__", 1)[1] for n in prep.get_feature_names_out()]
+    encoded_frame = pd.DataFrame(encoded, columns=encoded_names)
+    shown_cols = [c for c in encoded_frame.columns if c.startswith("Shipping Mode_")]
 
-    st.subheader("2. Categorical Encoding (Before vs. After)")
-    enc_summary = pd.DataFrame({
+    e1, e2 = st.columns(2)
+    with e1:
+        st.markdown("**Before** (raw values)")
+        st.dataframe(sample_rows[["Shipping Mode", "Market", "Type"]].reset_index(drop=True), hide_index=True)
+    with e2:
+        st.markdown("**After** (one-hot columns for `Shipping Mode`)")
+        st.dataframe(encoded_frame[shown_cols], hide_index=True)
+
+    cat_unique = pd.DataFrame({
         "Categorical Feature": CATEGORICAL_FEATURES,
-        "Unique Categories (Before)": [int(X_train[c].nunique(dropna=True)) for c in CATEGORICAL_FEATURES],
-        "Encoding Method": ["OneHotEncoder(handle_unknown='ignore')"] * len(CATEGORICAL_FEATURES)
+        "Unique Categories": [int(X_train[c].nunique()) for c in CATEGORICAL_FEATURES],
     })
-    st.dataframe(enc_summary, hide_index=True, use_container_width=True)
-
-    fitted_prep_preview = preprocessor.fit(X_train, y_train)
-    transformed_col_count = len(fitted_prep_preview.get_feature_names_out())
+    st.dataframe(cat_unique, hide_index=True)
     st.caption(
-        f"Before encoding: {len(SELECTED_FEATURES)} raw features "
-        f"({len(CATEGORICAL_FEATURES)} categorical + {len(NUMERIC_FEATURES)} numeric). "
-        f"After preprocessing & one-hot encoding: {transformed_col_count} model features."
+        f"{len(SELECTED_FEATURES)} raw predictors become {len(encoded_names)} model columns "
+        "after encoding. Random Forest cannot use text, so categories must be converted to "
+        "numbers; one-hot encoding avoids inventing an order between categories. The encoder "
+        "learns the category list from the training set and uses `handle_unknown='ignore'` for "
+        "categories it has not seen."
     )
 
-    st.subheader("3. Correlation Heatmap & Scale Check")
-    corr_matrix = df[NUMERIC_FEATURES + [TARGET]].corr()
-    fig, ax = plt.subplots(figsize=(9, 6))
-    sns.heatmap(corr_matrix, annot=True, fmt=".2f", cmap="coolwarm", center=0, linewidths=0.5, ax=ax)
-    ax.set_title("Correlation Matrix (Numeric Features & Target)")
+    # ---- 3. Outliers (IQR) ----
+    st.subheader("3. Outlier Detection - IQR Rule (thresholds from the training set)")
+    outlier_cols = ["Sales", "Benefit per order", "Product Price", "Order Item Discount"]
+    rows = []
+    thresholds = {}
+    for col in outlier_cols:
+        q1, q3 = X_train[col].quantile(0.25), X_train[col].quantile(0.75)
+        iqr = q3 - q1
+        lo, hi = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+        thresholds[col] = (lo, hi)
+        n_out = int(((X_train[col] < lo) | (X_train[col] > hi)).sum())
+        rows.append({
+            "Variable": col, "Q1": q1, "Q3": q3, "Lower Bound": lo, "Upper Bound": hi,
+            "Outliers (train)": n_out, "Outliers (%)": n_out / len(X_train) * 100,
+        })
+    st.dataframe(
+        pd.DataFrame(rows), hide_index=True,
+        column_config={"Outliers (%)": st.column_config.NumberColumn(format="%.2f%%")},
+    )
+
+    o_var = st.selectbox("Show before/after for", outlier_cols, index=1, key="out_var")
+    lo, hi = thresholds[o_var]
+    clipped = X_train[o_var].clip(lower=lo, upper=hi)
+    fig, axes = plt.subplots(1, 2, figsize=(10, 3.8))
+    sns.boxplot(y=X_train[o_var], ax=axes[0], color="#9ecae1")
+    axes[0].set_title(f"Before: {o_var}")
+    sns.boxplot(y=clipped, ax=axes[1], color="#a1d99b")
+    axes[1].set_title("After: clipped to the IQR bounds")
     st.pyplot(fig)
     plt.close(fig)
 
-    st.info(
-        "**What it shows:** Pairwise Pearson correlation coefficients among the numeric "
-        "features and the target variable (`Late_delivery_risk`).\n\n"
-        "**Observation:** `Days for shipment (scheduled)` shows a moderate negative "
-        "correlation (`-0.37`) with `Late_delivery_risk`, while strong positive correlations "
-        "appear between `Sales per customer` and `Sales` (`0.99`), `Product Price` and "
-        "`Sales` (`0.79`), `Product Price` and `Sales per customer` (`0.78`), and "
-        "`Order Item Discount` and `Order Item Discount Rate` (`0.65`).\n\n"
-        "**Meaning for preprocessing & modeling:** Shorter scheduled shipping windows "
-        "align with higher late-delivery risk, while tree-based `RandomForestClassifier` "
-        "splits do not require feature scaling despite differing numeric ranges."
+    st.dataframe(pd.DataFrame({"Before": X_train[o_var].describe(), "After (clipped)": clipped.describe()}).T)
+    st.caption(
+        "Decision: outliers are **detected but not removed or clipped** for the model. The "
+        "extreme values are real, valid orders (large purchases, loss-making orders), and "
+        "Random Forest splits on thresholds, so it is not distorted by extreme values. "
+        "Clipping would only discard information."
     )
 
-    scale_df = (
-        df[NUMERIC_FEATURES]
-        .agg(["min", "max", "mean", "std"])
-        .T
+    # ---- 4. Discretization ----
+    st.subheader("4. Discretization - Quantile Binning of Sales (edges from the training set)")
+    edges = np.unique(X_train["Sales"].quantile([0, 0.25, 0.5, 0.75, 1.0]).values)
+    edges[0], edges[-1] = -np.inf, np.inf
+    bin_labels = [f"Q{i + 1}" for i in range(len(edges) - 1)]
+    sales_bins = pd.cut(df["Sales"], bins=edges, labels=bin_labels)
+    bin_table = (
+        pd.DataFrame({"Sales Bin": sales_bins, TARGET: df[TARGET]})
+        .groupby("Sales Bin", observed=True)[TARGET]
+        .agg(Orders="count", Late_Rate="mean")
         .reset_index()
-        .rename(columns={"index": "Feature"})
     )
-    st.dataframe(scale_df, hide_index=True, use_container_width=True)
+    bin_table["Late_Rate"] = bin_table["Late_Rate"] * 100
+    d1, d2 = st.columns(2)
+    with d1:
+        st.markdown("**Before:** continuous `Sales`")
+        st.dataframe(df["Sales"].describe().to_frame().T)
+        st.markdown("**After:** 4 equal-frequency bins")
+        st.dataframe(
+            bin_table, hide_index=True,
+            column_config={"Late_Rate": st.column_config.NumberColumn("Late rate (%)", format="%.1f%%")},
+        )
+    with d2:
+        fig, ax = plt.subplots(figsize=(5.5, 3.8))
+        ax.bar(bin_table["Sales Bin"].astype(str), bin_table["Late_Rate"], color="#4C72B0")
+        ax.axhline(df[TARGET].mean() * 100, color="#D9534F", linestyle="--", label="Overall rate")
+        ax.set_title("Late rate by Sales quartile")
+        ax.set_xlabel("Sales bin (Q1 = lowest)")
+        ax.set_ylabel("Late-delivery rate (%)")
+        ax.set_ylim(0, 100)
+        ax.legend()
+        st.pyplot(fig)
+        plt.close(fig)
+    spread = bin_table["Late_Rate"].max() - bin_table["Late_Rate"].min()
+    st.caption(
+        f"The late rate differs by only {spread:.1f} percentage points between the lowest and "
+        "highest Sales quartile, which confirms that order value is a weak predictor. "
+        "Binning is shown to explore the variable; the model keeps the exact values because "
+        "trees find their own split points."
+    )
 
+    # ---- 5. Correlation ----
+    st.subheader("5. Correlation Analysis & Heatmap")
+    corr_matrix = df[NUMERIC_FEATURES + [TARGET]].corr()
+    fig, ax = plt.subplots(figsize=(11, 8))
+    sns.heatmap(
+        corr_matrix, annot=True, fmt=".2f", cmap="coolwarm", center=0,
+        linewidths=0.5, annot_kws={"size": 7}, ax=ax,
+    )
+    ax.set_title("Correlation Matrix (Numeric Predictors & Target)")
+    st.pyplot(fig)
+    plt.close(fig)
+
+    pred_corr = corr_matrix.loc[NUMERIC_FEATURES, NUMERIC_FEATURES]
+    pairs = (
+        pred_corr.where(np.triu(np.ones(pred_corr.shape, dtype=bool), k=1))
+        .stack().rename("r").reset_index()
+    )
+    pairs.columns = ["Variable A", "Variable B", "r"]
+    strong = pairs[pairs["r"].abs() >= 0.80].sort_values("r", key=abs, ascending=False)
+    target_corr = corr_matrix[TARGET].drop(TARGET).abs().sort_values(ascending=False)
+    strong_text = (
+        "; ".join(f"{a} & {b} (r = {r:.2f})" for a, b, r in strong.head(5).itertuples(index=False))
+        if len(strong) else "none"
+    )
     st.info(
-        "Scale Check Decision: Numeric features have different units and scales, but "
-        "Random Forest splits nodes using thresholds on individual features rather than "
-        "Euclidean distances. Therefore, feature scaling/normalization is not required "
-        "for Random Forest, while imputation and one-hot encoding run inside the Pipeline."
+        f"**Redundant pairs (|r| >= 0.80):** {strong_text}. These variables are almost "
+        "arithmetic functions of each other (Sales = Product Price x Quantity, and Sales per "
+        "customer = Sales - Discount), so they carry mostly the same information. Random "
+        "Forest tolerates this, but it splits importance between them. "
+        f"**Correlation with the target** is weak for every numeric variable (strongest: "
+        f"{target_corr.index[0]}, |r| = {target_corr.iloc[0]:.2f}), which means no single "
+        "numeric variable explains late delivery."
+    )
+
+    # ---- 6. Scale check ----
+    st.subheader("6. Scale Check")
+    scale_df = (
+        df[NUMERIC_FEATURES].agg(["min", "max", "mean", "std"]).T
+        .reset_index().rename(columns={"index": "Feature"})
+    )
+    st.dataframe(scale_df, hide_index=True)
+    st.info(
+        "**Scale check decision:** the numeric ranges differ greatly (e.g. `Order Item "
+        "Discount Rate` is between 0 and 1, while `Sales` and `Benefit per order` reach "
+        "hundreds or thousands). Normalization / standardization is **not applied** because "
+        "the chosen model, Random Forest, splits nodes on thresholds of single features and is "
+        "not sensitive to scale. It would be required for a distance-based model such as kNN."
     )
 
 
 # ===================================================
-# TAB 4 - FEATURE IMPORTANCE (FITTED ON TRAIN SET ONLY)
+# TAB 4 - FEATURE IMPORTANCE (FITTED ON THE TRAINING SET ONLY)
 # ===================================================
 
 with tab4:
     st.header("Feature Importance (Training Set)")
+    st.markdown(
+        "Two techniques are used and compared. **Random Forest importance** "
+        "(`feature_importances_`, impurity-based) works with the mixed numeric/categorical data "
+        "after one-hot encoding; I sum the one-hot columns back to the original variable. "
+        "It is known to favour variables with many distinct values, so I cross-check it with "
+        "**permutation importance** (drop in accuracy when one variable is shuffled), computed "
+        "on a 3,000-row subsample of the **training** set. Neither technique uses the test set."
+    )
 
-    fitted_prep = model.named_steps["preprocessor"]
-    fitted_rf = model.named_steps["classifier"]
+    ranking = rf_df.copy()
+    ranking["RF Rank"] = np.arange(1, len(ranking) + 1)
+    perm_rank = perm_df.copy()
+    perm_rank["Permutation Rank"] = np.arange(1, len(perm_rank) + 1)
+    comparison = ranking.merge(perm_rank, on="Feature").sort_values("RF Rank")
 
-    all_transformed_names = fitted_prep.get_feature_names_out()
-    transformed_imp_df = pd.DataFrame({
-        "Transformed Feature": all_transformed_names,
-        "Importance": fitted_rf.feature_importances_
-    }).sort_values(by="Importance", ascending=False)
-
-    agg_importance = {}
-    for feat in NUMERIC_FEATURES:
-        agg_importance[feat] = float(
-            transformed_imp_df.loc[
-                transformed_imp_df["Transformed Feature"] == f"numeric__{feat}",
-                "Importance"
-            ].sum()
+    t1, t2 = st.columns(2)
+    with t1:
+        st.subheader("Random Forest importance")
+        st.dataframe(
+            rf_df.assign(Rank=np.arange(1, len(rf_df) + 1))[["Rank", "Feature", "RF Importance"]],
+            hide_index=True,
+            column_config={"RF Importance": st.column_config.NumberColumn(format="%.4f")},
+        )
+    with t2:
+        st.subheader("Permutation importance")
+        st.dataframe(
+            perm_df.assign(Rank=np.arange(1, len(perm_df) + 1))[
+                ["Rank", "Feature", "Permutation Importance", "Std"]
+            ],
+            hide_index=True,
+            column_config={
+                "Permutation Importance": st.column_config.NumberColumn(format="%.4f"),
+                "Std": st.column_config.NumberColumn(format="%.4f"),
+            },
         )
 
-    ohe = fitted_prep.named_transformers_["categorical"].named_steps["encoder"]
-    ohe_names = ohe.get_feature_names_out(CATEGORICAL_FEATURES)
-    ohe_importances = fitted_rf.feature_importances_[len(NUMERIC_FEATURES):]
-
-    for feat in CATEGORICAL_FEATURES:
-        mask = np.array([name.startswith(f"{feat}_") for name in ohe_names])
-        agg_importance[feat] = float(ohe_importances[mask].sum())
-
-    importance_df = (
-        pd.DataFrame({
-            "Feature": list(agg_importance.keys()),
-            "Aggregated Importance": list(agg_importance.values())
-        })
-        .sort_values(by="Aggregated Importance", ascending=False)
-        .reset_index(drop=True)
-    )
-    importance_df.index = importance_df.index + 1
-    importance_df.index.name = "Rank"
-
-    st.dataframe(
-        importance_df,
-        use_container_width=True,
-        column_config={"Aggregated Importance": st.column_config.NumberColumn(format="%.4f")}
-    )
-
-    fig, ax = plt.subplots(figsize=(8.5, 5.5))
+    fig, axes = plt.subplots(1, 2, figsize=(14, 7))
     sns.barplot(
-        data=importance_df,
-        x="Aggregated Importance",
-        y="Feature",
-        hue="Feature",
-        palette="viridis",
-        legend=False,
-        ax=ax
+        data=rf_df, x="RF Importance", y="Feature", hue="Feature",
+        palette="viridis", legend=False, ax=axes[0],
     )
-    ax.set_title("Random Forest Feature Importance (Computed on X_train)")
-    ax.set_xlabel("Aggregated Importance")
-    ax.set_ylabel("Feature")
+    axes[0].set_title("Random Forest importance (aggregated, training set)")
+    sns.barplot(
+        data=perm_df, x="Permutation Importance", y="Feature", hue="Feature",
+        palette="magma", legend=False, ax=axes[1],
+    )
+    axes[1].set_title("Permutation importance (training subsample)")
+    axes[1].set_ylabel("")
+    plt.tight_layout()
     st.pyplot(fig)
     plt.close(fig)
 
-    top3 = importance_df.head(3)["Feature"].tolist()
-    bot3 = importance_df.tail(3)["Feature"].tolist()
-    st.write(
-        f"Top 3 predictors: **{', '.join(top3)}**. "
-        f"Lowest 3 predictors: **{', '.join(bot3)}**. "
-        "Importances are aggregated across one-hot categories for categorical variables "
-        "and computed strictly on the training fold to prevent leakage."
+    rf_top3 = rf_df.head(3)["Feature"].tolist()
+    perm_top3 = perm_df.head(3)["Feature"].tolist()
+    overlap = sorted(set(rf_top3) & set(perm_top3))
+    rf_bottom3 = rf_df.tail(3)["Feature"].tolist()
+    shipping_rank = int(rf_df.index[rf_df["Feature"] == "Shipping Mode"][0]) + 1
+
+    st.subheader("Interpretation")
+    st.markdown(
+        f"""
+        * **Most important (Random Forest):** {", ".join(rf_top3)}. **Most important (permutation):** {", ".join(perm_top3)}.
+        * **Agreement:** {"both techniques share " + ", ".join(overlap) + " in their top 3" if overlap else "the two top-3 lists differ - impurity importance favours variables with many values, permutation importance measures the real effect on accuracy"}.
+        * **Least important:** {", ".join(rf_bottom3)}.
+        * `Shipping Mode` is ranked #{shipping_rank} by Random Forest importance. This matches the bar chart in Tab 2, where the late rate differs strongly between shipping modes, while the histogram and box plots showed that financial variables barely separate the classes.
+        * High-cardinality variables such as `Order Country` or `Category Name` can look more important in the impurity ranking than they really are; the permutation ranking is the more reliable check for them.
+        """
     )
 
-    with st.expander("Top 20 Encoded Features"):
-        st.dataframe(transformed_imp_df.head(20), hide_index=True, use_container_width=True)
+    with st.expander("Top 20 encoded (one-hot) features"):
+        st.dataframe(encoded_df.head(20), hide_index=True)
 
 
 # ===================================================
@@ -698,24 +717,47 @@ with tab5:
     main_col, side_col = st.columns([2, 1])
 
     with main_col:
-        st.write(
-            "Model: **RandomForestClassifier** (`n_estimators=150`, `max_depth=18`, "
-            "`min_samples_leaf=2`, `class_weight='balanced'`, `random_state=42`) "
-            "with an 80/20 stratified split. Chosen over kNN because it handles mixed "
-            "categorical and numeric features naturally without distance scaling and "
-            "provides interpretable feature importances."
+        params_text = ", ".join(f"`{k}={v}`" for k, v in best_params.items())
+        st.markdown(
+            f"""
+            **Model:** `RandomForestClassifier` ({params_text}, `class_weight='balanced'`,
+            `random_state={RANDOM_STATE}`) inside a scikit-learn `Pipeline`
+            (`SimpleImputer` -> `OneHotEncoder` -> classifier) with an 80/20 stratified split
+            (`random_state={RANDOM_STATE}`).
+
+            **Why Random Forest instead of kNN?** The data mixes 8 categorical and 13 numeric
+            variables of very different scales. Random Forest handles this without scaling,
+            captures interactions (e.g. shipping mode x order date), is robust to outliers and
+            provides feature importances. kNN would need scaling and would suffer from the
+            ~150 one-hot columns.
+
+            **No data leakage:** the imputers, the encoder and the forest are fitted on the
+            training set only; the test set and the user input in Tab 6 pass through the same
+            fitted Pipeline.
+            """
         )
+
+        if tuning_info is not None:
+            st.markdown(
+                f"**Hyper-parameter tuning:** `RandomizedSearchCV` with "
+                f"{tuning_info['cv_folds']}-fold stratified cross-validation "
+                f"({tuning_info['n_iter']} candidates) on the **training set only** "
+                f"(`tune_model.py`). Best mean CV accuracy: **{tuning_info['cv_mean_accuracy']:.2%}**."
+            )
+            try:
+                with st.expander("Cross-validation results"):
+                    st.dataframe(pd.read_csv(CV_RESULTS_PATH), hide_index=True)
+            except FileNotFoundError:
+                pass
+        else:
+            st.caption("Default hyper-parameters are used (`data/best_params.json` not found).")
 
         cm = confusion_matrix(y_test, y_pred, labels=[0, 1])
         fig, ax = plt.subplots(figsize=(5.5, 4.2))
         sns.heatmap(
-            cm,
-            annot=True,
-            fmt="d",
-            cmap="Blues",
+            cm, annot=True, fmt="d", cmap="Blues",
             xticklabels=["No Risk (0)", "Late Risk (1)"],
-            yticklabels=["No Risk (0)", "Late Risk (1)"],
-            ax=ax
+            yticklabels=["No Risk (0)", "Late Risk (1)"], ax=ax,
         )
         ax.set_xlabel("Predicted")
         ax.set_ylabel("Actual")
@@ -724,14 +766,11 @@ with tab5:
         plt.close(fig)
 
         report_dict = classification_report(
-            y_test,
-            y_pred,
-            labels=[0, 1],
+            y_test, y_pred, labels=[0, 1],
             target_names=["No Late-Delivery Risk", "Late-Delivery Risk"],
-            output_dict=True,
-            zero_division=0
+            output_dict=True, zero_division=0,
         )
-        st.dataframe(pd.DataFrame(report_dict).T, use_container_width=True)
+        st.dataframe(pd.DataFrame(report_dict).T)
 
     with side_col:
         st.subheader("Test-Set Performance")
@@ -740,6 +779,39 @@ with tab5:
         st.metric("Train Rows", f"{len(X_train):,}")
         st.metric("Test Rows", f"{len(X_test):,}")
 
+    st.subheader("How good is this accuracy?")
+    comp_df = pd.DataFrame({
+        "Model": [
+            "Always predict the majority class",
+            "Rule: majority class per Shipping Mode",
+            f"Random Forest, top-{TOP_K} features",
+            "Random Forest, all features (final model)",
+        ],
+        "Test Accuracy": [baseline_accuracy, rule_accuracy, topk_accuracy, accuracy],
+    })
+    comp_df["Test Accuracy"] = comp_df["Test Accuracy"] * 100
+    st.dataframe(
+        comp_df, hide_index=True,
+        column_config={"Test Accuracy": st.column_config.NumberColumn(format="%.2f%%")},
+    )
+    st.markdown(
+        f"""
+        * The top-{TOP_K} features (ranked on the training set: {", ".join(top_features)}) give
+          {topk_accuracy:.2%} versus {accuracy:.2%} with all features, so
+          {"the smaller feature set is almost as good and much simpler" if accuracy - topk_accuracy < 0.01 else "the remaining features still add useful information"}.
+        * **Why is the accuracy not higher?** The target is created by comparing the *real*
+          shipping days with the *scheduled* days. The real days are only known after delivery,
+          so they cannot be used for a prediction made when the order is placed. Columns such
+          as `Days for shipping (real)`, `Delivery Status` or `Order Status` would push the
+          accuracy close to 100%, but that would be data leakage, not a useful model. With only
+          order-time information, a large part of the lateness is simply not predictable, so
+          roughly 70-75% is a realistic ceiling here.
+        * The model's gain over the simple shipping-mode rule comes mainly from the order-date
+          features (`Order Hour` is the strongest one in the importance ranking in Tab 4).
+          The accuracy reported here is the one actually obtained on the untouched test set.
+        """
+    )
+
 
 # ===================================================
 # TAB 6 - PREDICTION INTERFACE
@@ -747,6 +819,10 @@ with tab5:
 
 with tab6:
     st.header("Make a Prediction")
+    st.caption(
+        "Enter the details of a new order. Values that depend on each other (sales, discount, "
+        "scheduled days) are calculated for you, so the input is always consistent."
+    )
 
     pred_col, perf_col = st.columns([2.5, 1])
 
@@ -754,159 +830,118 @@ with tab6:
         st.subheader("Model Reliability")
         st.metric("Test Accuracy", f"{accuracy:.2%}")
         st.metric("Test Error Rate", f"{error_rate:.2%}")
-
-with pred_col:
-    st.subheader("Shipping & Region Selection (Updates Live)")
-    d1, d2 = st.columns(2)
-
-    with d1:
-        selected_market = st.selectbox(
-            "Market",
-            sorted(df["Market"].dropna().unique().tolist())
-        )
-        market_df = df[df["Market"] == selected_market]
-
-        selected_region = st.selectbox(
-            "Order Region",
-            sorted(market_df["Order Region"].dropna().unique().tolist())
-        )
-        region_df = market_df[market_df["Order Region"] == selected_region]
-
-        selected_country = st.selectbox(
-            "Order Country",
-            sorted(region_df["Order Country"].dropna().unique().tolist())
+        st.caption(
+            f"A model that always guesses the majority class gets {baseline_accuracy:.2%}. "
+            "Treat the probability as a risk score, not a certainty."
         )
 
-    with d2:
-        shipping_mode = st.selectbox(
-            "Shipping Mode",
-            sorted(df["Shipping Mode"].dropna().unique().tolist())
-        )
-        sched_days_opts = sorted(
-            df.loc[df["Shipping Mode"] == shipping_mode, "Days for shipment (scheduled)"]
-            .dropna().astype(int).unique().tolist()
-        )
-        if not sched_days_opts:
-            sched_days_opts = [0]
+    with pred_col:
+        st.subheader("Shipping, Region & Product (updates live)")
+        d1, d2 = st.columns(2)
 
-        if len(sched_days_opts) == 1:
+        with d1:
+            selected_market = st.selectbox("Market", sorted(df["Market"].unique().tolist()))
+            market_df = df[df["Market"] == selected_market]
+            selected_region = st.selectbox("Order Region", sorted(market_df["Order Region"].unique().tolist()))
+            region_df = market_df[market_df["Order Region"] == selected_region]
+            selected_country = st.selectbox("Order Country", sorted(region_df["Order Country"].unique().tolist()))
+
+        with d2:
+            shipping_mode = st.selectbox("Shipping Mode", sorted(df["Shipping Mode"].unique().tolist()))
+            sched_days = int(
+                df.loc[df["Shipping Mode"] == shipping_mode, "Days for shipment (scheduled)"].mode().iloc[0]
+            )
             st.number_input(
-                "Days for shipment (scheduled)",
-                min_value=sched_days_opts[0],
-                max_value=sched_days_opts[0],
-                value=sched_days_opts[0],
-                disabled=True
+                "Days for shipment (scheduled) - set by the shipping mode",
+                min_value=sched_days, max_value=sched_days, value=sched_days, disabled=True,
             )
-            selected_sched_days = sched_days_opts[0]
-        else:
-            selected_sched_days = st.select_slider(
-                "Days for shipment (scheduled)",
-                options=sched_days_opts,
-                value=sched_days_opts[0]
-            )
+            selected_department = st.selectbox("Department Name", sorted(df["Department Name"].unique().tolist()))
+            dept_df = df[df["Department Name"] == selected_department]
+            selected_category = st.selectbox("Category Name", sorted(dept_df["Category Name"].unique().tolist()))
 
-    with st.form("prediction_form"):
-        user_input = {
-            "Market": selected_market,
-            "Order Region": selected_region,
-            "Order Country": selected_country,
-            "Shipping Mode": shipping_mode,
-            "Days for shipment (scheduled)": selected_sched_days,
-        }
-        f1, f2 = st.columns(2)
+        with st.form("prediction_form"):
+            f1, f2 = st.columns(2)
+            with f1:
+                payment_type = st.selectbox("Payment Type", sorted(df["Type"].unique().tolist()))
+                segment = st.selectbox("Customer Segment", sorted(df["Customer Segment"].unique().tolist()))
+                product_price = st.number_input(
+                    "Product Price",
+                    min_value=0.0, max_value=float(df["Product Price"].max()),
+                    value=float(df["Product Price"].median()), step=1.0, format="%.2f",
+                )
+                qty_opts = sorted(df["Order Item Quantity"].astype(int).unique().tolist())
+                quantity = st.select_slider("Order Item Quantity", options=qty_opts, value=qty_opts[0])
+            with f2:
+                discount_rate = st.slider(
+                    "Order Item Discount Rate",
+                    min_value=float(df["Order Item Discount Rate"].min()),
+                    max_value=float(df["Order Item Discount Rate"].max()),
+                    value=float(df["Order Item Discount Rate"].median()), step=0.01, format="%.2f",
+                )
+                benefit = st.number_input(
+                    "Benefit per order",
+                    min_value=float(df["Benefit per order"].min()),
+                    max_value=float(df["Benefit per order"].max()),
+                    value=float(df["Benefit per order"].median()), step=1.0, format="%.2f",
+                )
+                min_year, max_year = int(df["Order Year"].min()), int(df["Order Year"].max())
+                default_date = datetime.date(max_year, 6, 15)
+                order_date = st.date_input(
+                    "Order date",
+                    value=default_date,
+                    min_value=datetime.date(min_year, 1, 1),
+                    max_value=datetime.date(max_year, 12, 31),
+                )
+                order_hour = st.slider("Order hour (0-23)", 0, 23, 12)
 
-        with f1:
-            user_input["Type"] = st.selectbox(
-                "Payment Type",
-                sorted(df["Type"].dropna().unique().tolist())
-            )
-            user_input["Category Name"] = st.selectbox(
-                "Category Name",
-                sorted(df["Category Name"].dropna().unique().tolist())
-            )
-            user_input["Customer Segment"] = st.selectbox(
-                "Customer Segment",
-                sorted(df["Customer Segment"].dropna().unique().tolist())
-            )
-
-        with f2:
-            user_input["Order Status"] = st.selectbox(
-                "Order Status",
-                sorted(df["Order Status"].dropna().unique().tolist())
-            )
-            user_input["Benefit per order"] = st.number_input(
-                "Benefit per order",
-                min_value=float(df["Benefit per order"].min()),
-                max_value=float(df["Benefit per order"].max()),
-                value=float(df["Benefit per order"].median()),
-                step=1.0,
-                format="%.2f"
-            )
-            user_input["Sales per customer"] = st.number_input(
-                "Sales per customer",
-                min_value=float(df["Sales per customer"].min()),
-                max_value=float(df["Sales per customer"].max()),
-                value=float(df["Sales per customer"].median()),
-                step=1.0,
-                format="%.2f"
-            )
-            user_input["Order Item Discount"] = st.number_input(
-                "Order Item Discount",
-                min_value=float(df["Order Item Discount"].min()),
-                max_value=float(df["Order Item Discount"].max()),
-                value=float(df["Order Item Discount"].median()),
-                step=1.0,
-                format="%.2f"
-            )
-            user_input["Order Item Discount Rate"] = st.slider(
-                "Order Item Discount Rate",
-                min_value=float(df["Order Item Discount Rate"].min()),
-                max_value=float(df["Order Item Discount Rate"].max()),
-                value=float(df["Order Item Discount Rate"].median()),
-                step=0.01,
-                format="%.2f"
-            )
-            qty_opts = sorted(df["Order Item Quantity"].dropna().astype(int).unique().tolist())
-            qty_med = int(df["Order Item Quantity"].median())
-            user_input["Order Item Quantity"] = st.select_slider(
-                "Order Item Quantity",
-                options=qty_opts,
-                value=qty_med if qty_med in qty_opts else qty_opts[0]
-            )
-            user_input["Product Price"] = st.number_input(
-                "Product Price",
-                min_value=float(df["Product Price"].min()),
-                max_value=float(df["Product Price"].max()),
-                value=float(df["Product Price"].median()),
-                step=1.0,
-                format="%.2f"
-            )
-            user_input["Sales"] = st.number_input(
-                "Sales",
-                min_value=float(df["Sales"].min()),
-                max_value=float(df["Sales"].max()),
-                value=float(df["Sales"].median()),
-                step=1.0,
-                format="%.2f"
-            )
-
-        submitted = st.form_submit_button(
-            "Predict Late-Delivery Risk",
-            type="primary",
-            use_container_width=True
-        )
+            submitted = st.form_submit_button("Predict Late-Delivery Risk", type="primary")
 
         if submitted:
+            # Derived variables (same relationships as in the dataset).
+            sales = round(product_price * quantity, 2)
+            discount = round(sales * discount_rate, 2)
+            sales_per_customer = round(sales - discount, 2)
+
+            user_input = {
+                "Type": payment_type,
+                "Category Name": selected_category,
+                "Department Name": selected_department,
+                "Customer Segment": segment,
+                "Market": selected_market,
+                "Order Region": selected_region,
+                "Order Country": selected_country,
+                "Shipping Mode": shipping_mode,
+                "Days for shipment (scheduled)": sched_days,
+                "Benefit per order": benefit,
+                "Sales per customer": sales_per_customer,
+                "Order Item Discount": discount,
+                "Order Item Discount Rate": discount_rate,
+                "Order Item Quantity": quantity,
+                "Product Price": product_price,
+                "Sales": sales,
+                "Order Year": order_date.year,
+                "Order Month": order_date.month,
+                "Order Day": order_date.day,
+                "Order Weekday": order_date.weekday(),
+                "Order Hour": order_hour,
+            }
             input_df = pd.DataFrame([user_input], columns=SELECTED_FEATURES)
+
+            # The same fitted Pipeline (imputer + encoder + forest) used for the test set.
             pred_class = int(model.predict(input_df)[0])
             probs = model.predict_proba(input_df)[0]
             class_probs = dict(zip(model.named_steps["classifier"].classes_, probs))
 
             if pred_class == 1:
-                st.error("⚠️ High Risk of Late Delivery (Class 1)")
+                st.error("⚠️ High risk of late delivery (class 1)")
             else:
-                st.success("✅ Low Risk of Late Delivery (Class 0)")
+                st.success("✅ Low risk of late delivery (class 0)")
 
-            p_col1, p_col2 = st.columns(2)
-            p_col1.metric("No-Risk Probability (0)", f"{class_probs.get(0, 0.0):.2%}")
-            p_col2.metric("Late-Risk Probability (1)", f"{class_probs.get(1, 0.0):.2%}")
+            p_col1, p_col2, p_col3 = st.columns(3)
+            p_col1.metric("No-risk probability (0)", f"{class_probs.get(0, 0.0):.2%}")
+            p_col2.metric("Late-risk probability (1)", f"{class_probs.get(1, 0.0):.2%}")
+            p_col3.metric("Model test accuracy", f"{accuracy:.2%}")
+            st.progress(float(class_probs.get(1, 0.0)), text="Late-delivery risk score")
+
+            with st.expander("Values sent to the model"):
+                st.dataframe(input_df.T.rename(columns={0: "Value"}).astype(str))

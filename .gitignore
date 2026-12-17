@@ -1,1 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+.DS_Store
+.streamlit/secrets.toml
+# Raw Kaggle file (~90 MB): download it from Kaggle only if you want to re-run prepare_dataset.py
 data/DataCoSupplyChainDataset.csv

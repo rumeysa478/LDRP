@@ -450,10 +450,13 @@ with tab2:
 
     with sc_col2:
         st.info(
-            "Both classes overlap strongly across Sales and Benefit per order, with "
-            "negative benefit values indicating loss-making orders. Financial amounts "
-            "alone do not separate late-risk orders cleanly, so shipping and regional "
-            "features are essential for classification."
+            "**What it shows:** The relationship between order sales and benefit per order, "
+            "colored by late-delivery risk.\n\n"
+            "**Observation:** Both classes overlap heavily across the entire value range, "
+            "with several negative-profit outliers (loss-making orders) appearing in both groups.\n\n"
+            "**Meaning for classification:** Financial amounts alone cannot cleanly separate "
+            "late-risk orders from on-time orders, so shipping and regional attributes are "
+            "essential for accurate prediction."
         )
 
     st.subheader("2. Histogram")
@@ -480,9 +483,12 @@ with tab2:
 
     with h_col2:
         st.info(
-            "Sales is right-skewed with high-value tail orders across both risk groups. "
-            "Because the density curves largely overlap, order size by itself is a weak "
-            "discriminant and must be combined with logistical attributes."
+            "**What it shows:** The normalized density distribution of order sales for each "
+            "delivery risk class.\n\n"
+            "**Observation:** Sales is strongly right-skewed with a long tail of high-value orders, "
+            "and the two class curves follow nearly identical shapes.\n\n"
+            "**Meaning for classification:** Order size by itself is a weak discriminant between "
+            "classes, confirming that the model must rely on combined logistical and operational features."
         )
 
     st.subheader("3. Box Plot")
@@ -507,12 +513,16 @@ with tab2:
 
     with b_col2:
         st.info(
-            "Scheduled shipping days reflect the promised transit window tied to the "
-            "chosen shipping mode. Comparing medians and spread across classes shows "
-            "how tight or extended schedules relate to delivery risk."
+            "**What it shows:** The distribution of scheduled shipping days (discrete values "
+            "tied to shipping mode) across delivery risk classes.\n\n"
+            "**Observation:** In the *No Late-Delivery Risk* group, the majority of orders are "
+            "concentrated at 4 days, making the box collapse into a flat line (IQR = 0) with "
+            "0, 1, and 2 days shown as outliers. In contrast, the *Late-Delivery Risk* group "
+            "spans 1 to 4 days with a median of 2 days.\n\n"
+            "**Meaning for classification:** Shorter promised shipping windows (0–2 days) are "
+            "much more strongly associated with late-delivery risk, making scheduled shipping "
+            "days and shipping mode highly informative predictors."
         )
-
-
 # ===================================================
 # TAB 3 - DATA PRE-PROCESSING
 # ===================================================

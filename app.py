@@ -278,7 +278,14 @@ numeric_pipeline = Pipeline(
 categorical_pipeline = Pipeline(
     steps=[
         ("imputer", SimpleImputer(strategy="most_frequent")),
-        ("encoder", OneHotEncoder(handle_unknown="ignore", sparse_output=True))
+        (
+            "encoder",
+            OneHotEncoder(
+                min_frequency=50,
+                handle_unknown="ignore",
+                sparse_output=True
+            )
+        )
     ]
 )
 
@@ -298,12 +305,12 @@ def train_model(training_features, training_target, test_features, test_target):
             (
                 "classifier",
                 RandomForestClassifier(
-                    n_estimators=150,
-                    max_depth=18,
+                    n_estimators=250,
+                    max_depth=None,
                     min_samples_leaf=2,
                     random_state=42,
                     n_jobs=-1,
-                    class_weight="balanced"
+                    class_weight=None
                 )
             )
         ]
@@ -315,7 +322,6 @@ def train_model(training_features, training_target, test_features, test_target):
     model_error_rate = 1.0 - model_accuracy
 
     return classification_pipeline, test_predictions, model_accuracy, model_error_rate
-
 
 model, y_pred, accuracy, error_rate = train_model(X_train, y_train, X_test, y_test)
 

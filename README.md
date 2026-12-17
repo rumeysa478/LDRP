@@ -3,20 +3,27 @@
 
 * **Student Name & Surname:** Rumeysa Aydın
 * **Student Number:** 0515240007
-* **Live App Link:** (https://ldrprediction.streamlit.app/)
+* **Live App Link:** https://ldrprediction.streamlit.app/
 * **GitHub Repository:** https://github.com/rumeysa478/LDRP
 
 
-## Özellikler
+## Dataset Description & Source
 
-* **1. Data Overview:** Veri seti boyutu, sütun tipleri, özet istatistikler ve hedef sınıf (`0` / `1`) dağılımı.
-* **2. Visualization:** Satış, sipariş başına kâr ve planlanan teslimat süresi için dağılım, saçılım ve kutu grafikleri.
-* **3. Preprocessing:** Eksik değer analizi, `SimpleImputer` (medyan / en sık değer), `OneHotEncoder(handle_unknown="ignore")` ve korelasyon ısı haritası.
-* **4. Feature Importance:** Random Forest özellik önem skorları (hem tekil özellik bazında hem de one-hot sonrası ilk 20 değişken).
-* **5. Classification Model:** %80 eğitim / %20 test (`stratify=y`) bölünmesiyle `RandomForestClassifier` (`n_estimators=150`, `max_depth=18`, `class_weight="balanced"`), accuracy, hata oranı, confusion matrix ve classification report.
-* **6. Prediction:** Kullanıcı girdilerine göre gecikme riski sınıfı ve olasılık tahmini[cite: 1].
+This project predicts whether a supply-chain order item has a late-delivery risk (`Late_delivery_risk`: `0` = No late-delivery risk, `1` = Late-delivery risk). Each row represents an order line item containing shipping details, order financials, and customer/region attributes.
 
-## Proje Yapısı
+* **Dataset:** DataCo Smart Supply Chain for Big Data Analysis (20,000-row sample saved as `data/DataCoSupplyChain_clean.csv`)
+* **Source Link:** https://www.kaggle.com/datasets/shashwatwork/dataco-smart-supply-chain-for-big-data-analysis
+
+## Features
+
+* **1. Data Overview:** Dataset dimensions, data types, summary statistics, and target class (`0` / `1`) distribution.
+* **2. Visualization:** Scatter plot, histogram, and box plot for sales, benefit per order, and scheduled shipping days with interpretations.
+* **3. Preprocessing:** Missing-value analysis, `SimpleImputer` (median / most frequent), `OneHotEncoder(handle_unknown="ignore")`, correlation heatmap, and scale check decision.
+* **4. Feature Importance:** Random Forest feature importances (aggregated per feature and top 20 encoded features) computed on the training set.
+* **5. Classification Model:** 80/20 stratified train-test split with a leakage-free scikit-learn `Pipeline` and `RandomForestClassifier` (`n_estimators=150`, `max_depth=18`, `class_weight="balanced"`), displaying test accuracy, error rate, confusion matrix, and classification report.
+* **6. Prediction:** Interactive input interface using the trained pipeline to predict class and probabilities alongside model accuracy and error rate.
+
+## Project Structure
 
 ```text
 LDRP/
@@ -24,33 +31,21 @@ LDRP/
 ├── prepare_dataset.py
 ├── requirements.txt
 ├── README.md
+├── .gitignore
 └── data/
     └── DataCoSupplyChain_clean.csv
 
 ```
 
-## Veri Hazırlama ve Çalıştırma
-
-1. **Veri setini oluşturma (`prepare_dataset.py`):**
-`data/DataCoSupplyChainDataset.csv` dosyasından 20.000 satırlık örnekleme alarak `data/DataCoSupplyChain_clean.csv` üretir (`Late_delivery_risk` hedef sütunu ve 18 özellik).
+## How to Run Locally
 
 
 ```bash
+pip install -r requirements.txt
 python prepare_dataset.py
-
-```
-
-
-2. **Uygulamayı başlatma (`app.py`):**
-`app.py`, `data/DataCoSupplyChain_clean.csv` dosyasını okur ve 16 tahmin değişkeniyle (8 kategorik + 8 sayısal) modeli eğitir.
-
-
-```bash
 python -m streamlit run app.py
 
 ```
-
-
 
 ## Kullanılan Kütüphaneler
 
@@ -58,3 +53,15 @@ python -m streamlit run app.py
 * `matplotlib`, `seaborn`
 * `scikit-learn`
 
+## References
+
+* DataCo Smart Supply Chain for Big Data Analysis (Kaggle): https://www.kaggle.com/datasets/shashwatwork/dataco-smart-supply-chain-for-big-data-analysis
+* Streamlit Documentation: https://docs.streamlit.io/
+* scikit-learn Documentation: https://scikit-learn.org/stable/
+
+## AI Use Statement
+
+* **Tools Used:** GitHub Copilot and Gemini.
+* **Steps Used:** Used as coding and troubleshooting assistants during Streamlit tab layout/UI updates, environment and Git setup debugging, dataset preparation/visualization refinement, and README structuring.
+* **How Outputs Were Checked:** All generated code, preprocessing pipelines, evaluation metrics, and explanations were reviewed, run locally, and verified against the project instructions and live app behavior.
+  
